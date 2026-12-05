@@ -8,7 +8,6 @@
 """
 
 import logging
-import re
 from typing import Optional
 
 from playwright.async_api import Page
@@ -46,8 +45,11 @@ class CourseFinder:
         logger.info(f"Looking for course with code: {course_code_upper}")
 
         # ── Step 1: Navigate to the dashboard ──
-        logger.info(f"Navigating to dashboard: {DASHBOARD_URL}")
-        await page.goto(DASHBOARD_URL, wait_until="domcontentloaded", timeout=30000)
+        dashboard_url = str(
+            self.config.get("quiz.dashboard_url", DASHBOARD_URL) or DASHBOARD_URL
+        ).strip()
+        logger.info(f"Navigating to dashboard: {dashboard_url}")
+        await page.goto(dashboard_url, wait_until="domcontentloaded", timeout=30000)
         await human_delay(2.0, 0.5)
 
         # ── Step 2: Scroll to load all course cards ──
@@ -213,11 +215,22 @@ class CourseFinder:
             return None
 
     async def _scroll_to_load_all(self, page: Page):
-        """Scroll down to load all course cards (lazy loading)."""
+        """Scroll down dynamically until course card container height stops growing."""
         try:
-            for _ in range(5):
-                await page.evaluate("window.scrollBy(0, 500)")
+            prev_height = -1
+            stable_passes = 0
+            for _ in range(20):
+                cur_height = await page.evaluate(
+                    "() => { window.scrollBy(0, 600); return document.body ? document.body.scrollHeight : 0; }"
+                )
                 await human_delay(0.5, 0.2)
+                if cur_height == prev_height:
+                    stable_passes += 1
+                    if stable_passes >= 2:
+                        break
+                else:
+                    stable_passes = 0
+                    prev_height = cur_height
             # Scroll back to top
             await page.evaluate("window.scrollTo(0, 0)")
             await human_delay(0.5, 0.2)

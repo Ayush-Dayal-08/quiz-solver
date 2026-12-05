@@ -21,9 +21,9 @@ from rich import box
 sys.path.insert(0, str(Path(__file__).parent.resolve()))
 
 from src.dashboard import Dashboard
-from src.utils import Config, PROFILES_DIR, setup_logger
+from src.utils import Config, PROFILES_DIR, apply_night_config_overrides, setup_logger
 from src_os.os_orchestrator import OSOrchestrator
-from src_os.web_dashboard import WebMirrorDashboard
+from web.bridge import DashboardBridge
 
 console = Console()
 
@@ -222,29 +222,12 @@ def get_interactive_inputs(args) -> dict:
     }
 
 
-def apply_night_config_overrides(config: Config):
-    """Apply quiet overnight timeouts & retry defaults in memory without altering settings.yaml."""
-    data = getattr(config, "data", None)
-    if not isinstance(data, dict):
-        return
-    night = data.setdefault("night", {})
-    night["enabled"] = True
-    night.setdefault("verify_passes", 3)
-    night.setdefault("verify_cooldown", 15.0)
-    night.setdefault("final_pass_cooldown", 25.0)
-    data.setdefault("captcha", {})["sound_alert"] = False
-    gem = data.setdefault("gemini", {})
-    gem["max_wait_seconds"] = max(120, int(gem.get("max_wait_seconds", 45) or 45))
-    qz = data.setdefault("quiz", {})
-    qz["max_reattempts"] = max(4, int(qz.get("max_reattempts", 3) or 3))
-
-
 async def main_async(inputs: dict):
     setup_logger("quiz_solver", level="DEBUG" if inputs["debug"] else "INFO")
     config = Config()
     if inputs.get("night_mode"):
         apply_night_config_overrides(config)
-    dashboard = WebMirrorDashboard(
+    dashboard = DashboardBridge(
         max_log_lines=config.get("dashboard.max_log_lines", 15),
         port=inputs.get("web_port", 8765),
         enable_terminal=not inputs["no_dashboard"],
@@ -300,6 +283,11 @@ async def main_async(inputs: dict):
 
 
 def main():
+    if sys.platform != "win32":
+        raise SystemExit(
+            "OS-level mode is Windows-only: it uses Win32 SendInput, Windows OCR, "
+            "and vanilla Chrome window handles. Use DOM mode (run.py) on this platform."
+        )
     args = parse_args()
     inputs = get_interactive_inputs(args)
     try:

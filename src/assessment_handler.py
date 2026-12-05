@@ -18,7 +18,7 @@ from typing import Optional, Tuple
 from playwright.async_api import Page
 
 from src.utils import (
-    Config, human_delay, take_screenshot, try_selectors,
+    Config, human_delay, take_screenshot,
     extract_grade_percentage,
 )
 from src.content_scraper import ContentScraper
@@ -755,8 +755,8 @@ class AssessmentHandler:
         if match:
             return match.group(1).upper()
 
-        # Pattern 5: Last resort — find any standalone letter
-        match = re.search(r'\b([A-Da-d])\b', response)
+        # Pattern 5: Last resort — UPPERCASE standalone letter only (ignores English article "a")
+        match = re.search(r'(?<![A-Za-z])([A-D])(?![A-Za-z])', response)
         if match:
             return match.group(1).upper()
 

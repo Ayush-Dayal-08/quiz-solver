@@ -9,7 +9,7 @@
 
 import json
 import logging
-from pathlib import Path
+import shutil
 from typing import Optional, Any
 from datetime import datetime
 
@@ -76,16 +76,30 @@ class MemoryManager:
                 return data
         except (json.JSONDecodeError, IOError) as e:
             logger.warning(f"Failed to load {filepath.name}: {e}. Using default.")
+            if isinstance(e, json.JSONDecodeError):
+                try:
+                    stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+                    backup = filepath.with_suffix(f".corrupt.{stamp}.bak")
+                    shutil.copy2(filepath, backup)
+                    logger.warning(f"Backed up corrupt memory file to {backup.name}")
+                except OSError:
+                    pass
             return default if default is not None else {}
 
     def _save_json(self, key: str, data: Any):
-        """Save data to a JSON file. Creates the file if it doesn't exist."""
+        """Save data atomically so a crash cannot corrupt the memory file."""
         filepath = self._files[key]
+        tmp_path = filepath.with_suffix(filepath.suffix + ".tmp")
         try:
-            with open(filepath, "w", encoding="utf-8") as f:
+            with open(tmp_path, "w", encoding="utf-8") as f:
                 json.dump(data, f, indent=2, ensure_ascii=False, default=str)
+            tmp_path.replace(filepath)
         except IOError as e:
             logger.error(f"Failed to save {filepath.name}: {e}")
+            try:
+                tmp_path.unlink(missing_ok=True)
+            except Exception:
+                pass
 
     def save_all(self):
         """Flush all in-memory data to disk."""
@@ -107,13 +121,14 @@ class MemoryManager:
             return self.site_map.get(module_key, {})
         return self.site_map
 
-    def set_site_map(self, module_key: str, items: list):
+    def set_site_map(self, module_key: str, items: list, module_name: str = ""):
         """
         Save the sidebar items for a module.
         items: list of dicts with keys: text, type, quiz_number, is_completed, url
         """
         self.site_map[module_key] = {
             "items": items,
+            "module_name": module_name,
             "last_scanned": datetime.now().isoformat(),
         }
         self._save_json("site_map", self.site_map)
@@ -137,13 +152,13 @@ class MemoryManager:
 
     # ─── Answer Cache Operations ────────────────────────────
 
-    def get_cached_answer(self, question_text: str) -> Optional[dict]:
+    def get_cached_answer(self, question_text: str, options: Optional[list] = None) -> Optional[dict]:
         """
-        Look up a cached answer for a question.
+        Look up a cached answer for a question (and option order when supplied).
         Returns dict with keys: answer_letter, answer_text, confidence, timestamp
         Or None if not cached.
         """
-        q_hash = hash_question(question_text)
+        q_hash = hash_question(question_text, options=options)
         cached = self.answer_cache.get(q_hash)
         if cached:
             logger.info(f"Cache HIT for question: {question_text[:50]}...")
@@ -151,7 +166,8 @@ class MemoryManager:
         return None
 
     def cache_answer(self, question_text: str, answer_letter: str,
-                     answer_text: str, confidence: float):
+                     answer_text: str, confidence: float,
+                     options: Optional[list] = None):
         """
         Cache a successful answer for future use.
         Only caches high-confidence answers.
@@ -160,7 +176,7 @@ class MemoryManager:
             logger.debug(f"Not caching low-confidence answer ({confidence:.0%})")
             return
 
-        q_hash = hash_question(question_text)
+        q_hash = hash_question(question_text, options=options)
         self.answer_cache[q_hash] = {
             "question": question_text[:200],  # Store truncated question for debugging
             "answer_letter": answer_letter,
@@ -179,11 +195,18 @@ class MemoryManager:
         instead of reusing the same wrong answers.
         """
         removed = 0
-        for q_text in question_texts:
-            q_hash = hash_question(q_text)
-            if q_hash in self.answer_cache:
-                del self.answer_cache[q_hash]
-                removed += 1
+        for item in question_texts:
+            if isinstance(item, tuple) and len(item) == 2:
+                q_text, opts = item
+            else:
+                q_text, opts = item, None
+            hashes = {hash_question(q_text)}
+            if opts is not None:
+                hashes.add(hash_question(q_text, options=opts))
+            for q_hash in hashes:
+                if q_hash in self.answer_cache:
+                    del self.answer_cache[q_hash]
+                    removed += 1
         if removed > 0:
             self._save_json("answer_cache", self.answer_cache)
             logger.info(f"Invalidated {removed} cached answer(s) for failed quiz")
@@ -196,17 +219,19 @@ class MemoryManager:
         return self.quiz_results.get(key)
 
     def save_quiz_result(self, module_number: int, quiz_number: str,
-                         grade: float, marks: str, attempt_count: int):
-        """Save or update quiz result."""
+                         grade: float, marks: str, attempt_count: int,
+                         pass_threshold: float = 50.0):
+        """Save or update quiz result using caller's configured pass threshold."""
         key = f"m{module_number}_{quiz_number}"
         existing = self.quiz_results.get(key, {"attempts": []})
+        is_pass = grade >= pass_threshold
 
         attempt = {
             "grade": grade,
             "marks": marks,
             "attempt_number": attempt_count,
             "timestamp": datetime.now().isoformat(),
-            "passed": grade >= 50,
+            "passed": is_pass,
         }
 
         if "attempts" not in existing:
@@ -214,7 +239,7 @@ class MemoryManager:
         existing["attempts"].append(attempt)
         existing["latest_grade"] = grade
         existing["total_attempts"] = attempt_count
-        existing["passed"] = grade >= 50
+        existing["passed"] = is_pass
 
         self.quiz_results[key] = existing
         self._save_json("quiz_results", self.quiz_results)

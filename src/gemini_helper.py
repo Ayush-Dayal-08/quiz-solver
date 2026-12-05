@@ -10,13 +10,12 @@
 import asyncio
 import logging
 import re
-from typing import Optional
 
 from playwright.async_api import Page
 
 from src.utils import (
     Config, QuizQuestion, take_screenshot, human_delay,
-    try_selectors, try_click,
+    try_selectors,
 )
 
 logger = logging.getLogger("quiz_solver")
@@ -230,11 +229,8 @@ class GeminiHelper:
                 try:
                     await input_element.fill(prompt)
                 except Exception:
-                    # Fallback: use clipboard
-                    await page.evaluate(f"""
-                        navigator.clipboard.writeText({repr(prompt)})
-                    """)
-                    await page.keyboard.press("Control+v")
+                    # Fallback: insert text directly (works across platforms without clipboard permissions)
+                    await page.keyboard.insert_text(prompt)
 
             logger.debug(f"Typed prompt ({len(prompt)} chars) using selector: {selector_used}")
             return True
@@ -618,9 +614,7 @@ class GeminiHelper:
                 uploaded = await page.evaluate(f"""
                     async (filePath) => {{
                         try {{
-                            // Create a synthetic file from the content
-                            const response = await fetch('file:///' + filePath);
-                            // This won't work for local files, but let's try the DataTransfer approach
+                            // Build synthetic file from in-memory content (file:// fetch is blocked in Chromium)
                             const inputArea = document.querySelector(
                                 'div[contenteditable="true"], .ql-editor, [role="textbox"], textarea'
                             );

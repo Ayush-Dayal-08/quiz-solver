@@ -16,8 +16,7 @@ from pathlib import Path
 
 from rich.console import Console
 from rich.panel import Panel
-from rich.prompt import Prompt, IntPrompt, Confirm
-from rich.table import Table
+from rich.prompt import Prompt, Confirm
 from rich import box
 
 # Add project root to path

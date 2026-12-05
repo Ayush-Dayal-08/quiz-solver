@@ -14,7 +14,7 @@ from playwright.async_api import Page
 
 from src.utils import (
     Config, QuizQuestion, QuizOption,
-    take_screenshot, try_selectors,
+    take_screenshot,
 )
 
 logger = logging.getLogger("quiz_solver")
@@ -166,9 +166,8 @@ class QuizScraper:
             question_number=question_number,
         )
 
-        # Do NOT mark as already answered here.
-        # The orchestrator decides whether to skip based on actual answer state.
-        question._already_answered = False
+        # Trust explicit Moodle status text ("Answered") when present.
+        question._already_answered = await self._is_question_answered(container)
 
         return question
 
@@ -424,6 +423,25 @@ class QuizScraper:
         # ── Helper: find the correct question container ──
         container = await self._get_question_container(page, q_num)
 
+        # ── Strategy 0: exact input captured during scraping ──
+        exact_input = getattr(option, "_input_element", None)
+        if exact_input is not None:
+            try:
+                await exact_input.scroll_into_view_if_needed()
+                await page.evaluate("""
+                    el => {
+                        el.checked = true;
+                        el.click();
+                        el.dispatchEvent(new Event('change', {bubbles: true}));
+                        el.dispatchEvent(new Event('input', {bubbles: true}));
+                    }
+                """, exact_input)
+                if await exact_input.is_checked():
+                    logger.info(f"✓ Strategy 0 (exact input): Q{q_num} {option.letter}) checked")
+                    return True
+            except Exception as e:
+                logger.debug(f"Strategy 0 failed: {e}")
+
         # ═══════════════════════════════════════════════════════
         #  Strategy 1: JS click on radio WITHIN the correct container
         # ═══════════════════════════════════════════════════════
@@ -480,16 +498,15 @@ class QuizScraper:
                                     logger.info(f"✓ Strategy 2 (label→radio JS): verified checked")
                                     return True
 
-                        # Fallback: click the label itself
+                        # Fallback: click the label itself, then verify
                         await label.click(force=True)
                         logger.info(f"Strategy 2 (label force-click): clicked for Q{q_num}")
-                        # Try to verify
                         radio_inside = await label.query_selector("input[type='radio']")
                         if radio_inside:
                             is_checked = await radio_inside.is_checked()
                             if is_checked:
                                 return True
-                        return True  # Assume label click worked
+                        logger.debug("Strategy 2 label click did not verify — trying next strategy")
             except Exception as e:
                 logger.debug(f"Strategy 2 failed: {e}")
 
@@ -609,9 +626,7 @@ class QuizScraper:
             idx = question_number - 1  # Convert to 0-based
             if 0 <= idx < len(containers):
                 return containers[idx]
-            elif containers:
-                logger.warning(f"Q{question_number} not found in {len(containers)} containers, using last")
-                return containers[-1]
+            logger.warning(f"Q{question_number} not found in {len(containers)} containers — refusing to guess")
         except Exception as e:
             logger.debug(f"_get_question_container failed: {e}")
         return None

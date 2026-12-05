@@ -9,7 +9,7 @@
 """
 
 import logging
-import asyncio
+import sys
 from pathlib import Path
 from typing import Optional
 
@@ -56,6 +56,55 @@ class BrowserManager:
         self._quiz_profile = str(PROFILES_DIR / "quiz-profile")
         self._gemini_profile = str(PROFILES_DIR / "gemini-profile")
 
+    def _resolve_browser_executable(self) -> Optional[str]:
+        """Resolve Chrome/Edge/Chromium cleanly across platforms, or fall back to Playwright bundled Chromium."""
+        import os
+        import shutil
+
+        configured = str(self.config.get("browser.executable_path", "") or "").strip()
+        if configured and Path(configured).is_file():
+            return configured
+
+        env_path = os.environ.get("QUIZ_BROWSER_PATH", "").strip()
+        if env_path and Path(env_path).is_file():
+            return env_path
+
+        candidates = []
+        if sys.platform == "win32":
+            candidates += [
+                r"C:\Program Files\Google\Chrome\Application\chrome.exe",
+                r"C:\Program Files (x86)\Google\Chrome\Application\chrome.exe",
+                os.path.expandvars(r"%LOCALAPPDATA%\Google\Chrome\Application\chrome.exe"),
+                r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe",
+                r"C:\Program Files\Microsoft\Edge\Application\msedge.exe",
+            ]
+        elif sys.platform == "darwin":
+            candidates += [
+                "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+                "/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge",
+                "/Applications/Chromium.app/Contents/MacOS/Chromium",
+            ]
+        else:
+            candidates += [
+                "/usr/bin/google-chrome",
+                "/usr/bin/google-chrome-stable",
+                "/usr/bin/chromium",
+                "/usr/bin/chromium-browser",
+                "/usr/bin/microsoft-edge",
+            ]
+
+        for path in candidates:
+            if path and Path(path).is_file():
+                return path
+
+        for name in ("google-chrome", "google-chrome-stable", "chromium", "chromium-browser", "microsoft-edge"):
+            found = shutil.which(name)
+            if found:
+                return found
+
+        logger.info("No system browser found — using Playwright's bundled Chromium")
+        return None
+
     # ─── Lifecycle ──────────────────────────────────────────
 
     async def launch(self, headless: bool = None):
@@ -93,17 +142,15 @@ class BrowserManager:
         if user_agent:
             context_options["user_agent"] = user_agent
 
-        import os
-        chrome_path = r"C:\Program Files\Google\Chrome\Application\chrome.exe"
-        if not os.path.exists(chrome_path):
-            chrome_path = r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe"
-        
+        chrome_path = self._resolve_browser_executable()
+        if chrome_path:
+            context_options["executable_path"] = chrome_path
+
         # ── Context 1: Quiz Account ──
         logger.info(f"Launching Quiz browser context (profile: {self._quiz_profile})")
         try:
             self._quiz_context = await self._playwright.chromium.launch_persistent_context(
                 user_data_dir=self._quiz_profile,
-                executable_path=chrome_path,
                 **context_options,
             )
             # Anti-detection: remove webdriver flag
@@ -122,7 +169,6 @@ class BrowserManager:
         try:
             self._gemini_context = await self._playwright.chromium.launch_persistent_context(
                 user_data_dir=self._gemini_profile,
-                executable_path=chrome_path,
                 **context_options,
             )
             await self._gemini_context.add_init_script("""
@@ -230,21 +276,19 @@ class BrowserManager:
     async def is_quiz_logged_in(self) -> bool:
         """
         Check if the quiz browser context appears to be logged in.
-        Heuristic: look for common Moodle logged-in indicators.
+        Returns True only when positive Moodle logged-in indicators are present.
         """
         try:
             page = await self.get_quiz_page()
-            # Check for Moodle user menu or login-related elements
+            if "/login/" in (page.url or "").lower():
+                return False
+            # Positive Moodle logged-in DOM indicators
             user_menu = await page.query_selector(
-                ".usermenu, .userbutton, .logininfo, [data-region='usermenu']"
+                ".usermenu, .userbutton, .logininfo, [data-region='usermenu'], #page-my-index, .course-content"
             )
             if user_menu:
                 return True
-            # Check if we're on a login page
-            page_text = (await page.inner_text("body")).lower()
-            if "log in" in page_text and "username" in page_text:
-                return False
-            return True  # Assume logged in if no clear login page
+            return False
         except Exception:
             return False
 

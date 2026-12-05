@@ -11,11 +11,12 @@ import sys
 import time
 import random
 import hashlib
+import inspect
 import logging
 import yaml
 from pathlib import Path
 from datetime import datetime
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from typing import Optional
 
 # ─── Project Paths ────────────────────────────────────────────────────────────
@@ -183,17 +184,39 @@ class Config:
         return []
 
 
+def apply_night_config_overrides(config: Config) -> None:
+    """Apply quiet overnight timeouts & retry defaults in memory without altering settings.yaml."""
+    # Config stores loaded YAML in _settings; preserve .data fallback for test doubles.
+    data = getattr(config, "_settings", None)
+    if not isinstance(data, dict):
+        data = getattr(config, "data", None)
+    if not isinstance(data, dict):
+        return
+    night = data.setdefault("night", {})
+    night["enabled"] = True
+    night.setdefault("verify_passes", 3)
+    night.setdefault("verify_cooldown", 15.0)
+    night.setdefault("final_pass_cooldown", 25.0)
+    data.setdefault("captcha", {})["sound_alert"] = False
+    gem = data.setdefault("gemini", {})
+    gem["max_wait_seconds"] = max(120, int(gem.get("max_wait_seconds", 45) or 45))
+    qz = data.setdefault("quiz", {})
+    qz["max_reattempts"] = max(4, int(qz.get("max_reattempts", 3) or 3))
+
+
 # ─── Logger Setup ───────────────────────────────────────────
 
 def setup_logger(name: str = "quiz_solver", level: str = "INFO") -> logging.Logger:
     """Create a logger that writes to both console and log file."""
     logger = logging.getLogger(name)
-
-    if logger.handlers:
-        return logger  # Already configured
-
     log_level = getattr(logging, level.upper(), logging.INFO)
     logger.setLevel(log_level)
+
+    if logger.handlers:
+        for h in logger.handlers:
+            if isinstance(h, logging.StreamHandler) and not isinstance(h, logging.FileHandler):
+                h.setLevel(log_level)
+        return logger  # Already configured
 
     # File handler — timestamped log file
     timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
@@ -293,12 +316,12 @@ def parse_quiz_number(text: str) -> Optional[str]:
     Returns the number string or None if not found.
     """
     import re
-    # Match patterns like "1.1.1", "1.2.3", "4.1.3" etc.
-    match = re.search(r'(\d+\.\d+\.\d+)', text)
+    # Match patterns like "1.1.1", "1.2.3", "4.1.3" while rejecting "1.1.B" or "1.1.1.2".
+    match = re.search(r'(?<![\d.])(\d+\.\d+\.\d+)(?![\d.A-Za-z])', text)
     if match:
         return match.group(1)
     # Try 2-part numbers like "1.2"
-    match = re.search(r'(\d+\.\d+)', text)
+    match = re.search(r'(?<![\d.])(\d+\.\d+)(?![\d.A-Za-z])', text)
     if match:
         return match.group(1)
     return None
@@ -324,6 +347,11 @@ def is_in_range(quiz_num: str, start: str, end: str) -> bool:
     q = quiz_number_tuple(quiz_num)
     s = quiz_number_tuple(start)
     e = quiz_number_tuple(end)
+    # Pad to common length so "1.1" covers "1.1.1".."1.1.999".
+    width = max(len(q), len(s), len(e))
+    q = q + (0,) * (width - len(q))
+    s = s + (0,) * (width - len(s))
+    e = e + (999,) * (width - len(e))
     return s <= q <= e
 
 
@@ -443,12 +471,54 @@ def extract_marks(text: str) -> Optional[str]:
 
 # ─── Text Hashing ───────────────────────────────────────────
 
-def hash_question(question_text: str) -> str:
-    """Create a consistent hash of a question for caching."""
-    normalized = question_text.strip().lower()
-    # Remove extra whitespace
-    normalized = " ".join(normalized.split())
+def _normalize_option_texts(options: Optional[list]) -> list:
+    out = []
+    for opt in options or ():
+        if isinstance(opt, str):
+            txt = opt
+        elif hasattr(opt, "text"):
+            txt = str(getattr(opt, "text") or "")
+        elif isinstance(opt, dict):
+            txt = str(opt.get("text") or "")
+        else:
+            txt = str(opt or "")
+        cleaned = " ".join(txt.strip().lower().split())
+        if cleaned:
+            out.append(cleaned)
+    return out
+
+
+def hash_question(question_text: str, options: Optional[list] = None) -> str:
+    """Create a consistent hash of a question (and ordered options when supplied)."""
+    normalized = " ".join(question_text.strip().lower().split())
+    opt_texts = _normalize_option_texts(options)
+    if opt_texts:
+        normalized = normalized + " || " + " | ".join(opt_texts)
     return hashlib.md5(normalized.encode("utf-8")).hexdigest()
+
+
+def call_with_optional_kwargs(fn, *args, **optional_kwargs):
+    """Call `fn(*args, **accepted)` passing optional kwargs only if `fn` accepts them."""
+    try:
+        params = inspect.signature(fn).parameters
+        has_varkw = any(p.kind == inspect.Parameter.VAR_KEYWORD for p in params.values())
+        accepted = (
+            optional_kwargs
+            if has_varkw
+            else {k: v for k, v in optional_kwargs.items() if k in params}
+        )
+    except (TypeError, ValueError):
+        accepted = {}
+    return fn(*args, **accepted)
+
+
+def harden_secret_file(path: Path) -> None:
+    """Restrict credential file permissions on POSIX platforms."""
+    if os.name == "posix":
+        try:
+            os.chmod(path, 0o600)
+        except OSError:
+            pass
 
 
 # ─── Selector Helper ───────────────────────────────────────

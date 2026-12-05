@@ -1,26 +1,22 @@
-# Credentials, keys & local user data
+# Local secrets — never commit
 config/credentials.yaml
-memory/telegram_chat_id.txt
-server/api_keys.json
-server/users.db
-patch_rzp*.py
-patch_rzpkey*.py
-inject_keys.py
-*.env
-temp.txt
+.env
 
-# Browser session cookies/profiles & runtime logs
+# Runtime data
+memory/*
+!memory/.gitkeep
+logs/*
+!logs/.gitkeep
+screenshots/*
+!screenshots/.gitkeep
 profiles/
-logs/
+*.tmp
+
+# Python
 __pycache__/
 *.py[cod]
-screenshots/*login*
-screenshots/_os_ocr_tmp.png
-
-# Python venv & compiled executable builds
+.pytest_cache/
+.venv/
 venv/
-_python311/
 build/
-build_nuitka/
 dist/
-deploy/*.zip

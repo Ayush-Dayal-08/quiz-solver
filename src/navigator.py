@@ -8,13 +8,14 @@
 """
 
 import logging
+import re
 from typing import Optional
 
 from playwright.async_api import Page
 
 from src.utils import (
-    Config, SidebarItem, is_in_range, parse_quiz_number,
-    take_screenshot, human_delay, try_selectors, is_quiz_item,
+    Config,
+    take_screenshot, human_delay, is_quiz_item,
     parse_quiz_spec, matches_quiz_spec, format_quiz_spec,
 )
 from src.memory_manager import MemoryManager
@@ -280,8 +281,11 @@ class Navigator:
 
                         el_text = el_text.strip()
 
-                        # Match by quiz number AND ensure it's a quiz item
-                        if (quiz_num and quiz_num in el_text and is_quiz_item(el_text)):
+                        # Match by quiz number with digit boundaries so 1.1.1 cannot match 1.1.10
+                        num_match = bool(
+                            quiz_num and re.search(rf"(?<!\d){re.escape(quiz_num)}(?!\d)", el_text)
+                        )
+                        if (num_match and is_quiz_item(el_text)):
                             logger.info(f"Found sidebar match for {quiz_num}: '{el_text[:60]}'")
 
                             # ── Strategy A: Extract href and navigate directly ──
@@ -471,15 +475,22 @@ class Navigator:
             except Exception:
                 continue
 
-        # ── Priority 4: Last resort — click any .btn-primary on the page ──
+        # ── Priority 4: Last resort — only on verified quiz landing page ──
         try:
-            primary_btn = await page.query_selector("button.btn-primary, a.btn-primary")
-            if primary_btn:
-                btn_text = (await primary_btn.inner_text() or "primary button")
-                logger.warning(f"Last resort: clicking primary button: {btn_text.strip()}")
-                await primary_btn.click()
-                await page.wait_for_load_state("domcontentloaded", timeout=15000)
-                return True
+            body_text = (await page.inner_text("body")).lower()
+            forbidden = ("summary of attempt", "submit all and finish", "re-attempt quiz")
+            if any(word in body_text for word in forbidden):
+                logger.warning("Refusing blind primary-button click on a summary/results page")
+            else:
+                primary_btn = await page.query_selector("button.btn-primary, a.btn-primary")
+                if primary_btn:
+                    btn_text = (await primary_btn.inner_text() or "primary button").lower()
+                    if any(kw in btn_text for kw in ("attempt", "start", "continue", "begin")):
+                        logger.warning(f"Last resort: clicking primary button: {btn_text.strip()}")
+                        await primary_btn.click()
+                        await page.wait_for_load_state("domcontentloaded", timeout=15000)
+                        return True
+                    logger.warning(f"Primary button '{btn_text.strip()}' is not a start button — skipped")
         except Exception:
             pass
 

@@ -20,6 +20,7 @@ from src.utils import (
     SidebarItem,
     extract_grade_percentage,
     extract_marks,
+    harden_secret_file,
     human_delay,
     is_quiz_item,
     parse_quiz_number,
@@ -131,17 +132,21 @@ class OSMoodleController:
         if not cred_path.exists():
             return {}
         try:
+            harden_secret_file(cred_path)
             with open(cred_path, "r", encoding="utf-8") as f:
                 return yaml.safe_load(f) or {}
-        except Exception:
+        except Exception as exc:
+            logger.error(f"Failed to load credentials from {cred_path}: {exc}")
             return {}
 
     # ─── CAPTCHA Guard ──────────────────────────────────────
 
-    async def wait_if_captcha(self):
+    async def wait_if_captcha(self, should_stop=None):
         """Pause and alert user if CAPTCHA / Cloudflare appears on Quiz screen."""
         alerted = False
         while True:
+            if should_stop is not None and should_stop():
+                return
             _, _, lines = await self.browser.capture_and_ocr()
             hit = detect_captcha_lines(lines)
             if not hit:
@@ -158,7 +163,8 @@ class OSMoodleController:
                     self.dashboard.set_status("CAPTCHA PAUSED", "🛡️")
                     await self.dashboard.update()
                 if self.config.get("captcha.sound_alert", True):
-                    play_alert_sound(
+                    await asyncio.to_thread(
+                        play_alert_sound,
                         self.config.get("captcha.alert_frequency", 1000),
                         self.config.get("captcha.alert_duration", 500),
                     )
@@ -592,7 +598,7 @@ class OSMoodleController:
 
         return False
 
-    async def ensure_quiz_logged_in(self) -> bool:
+    async def ensure_quiz_logged_in(self, should_stop=None) -> bool:
         """Detect Moodle/Portal login via OCR; prefer CAPTCHA-free AmityOnline SSO when unauthenticated."""
         # Give reCAPTCHA iframe time to finish painting on freshly opened login pages
         await asyncio.sleep(1.5)
@@ -602,7 +608,7 @@ class OSMoodleController:
         has_captcha = bool(detect_captcha_lines(lines))
 
         if not is_moodle_login and not is_portal:
-            await self.wait_if_captcha()
+            await self.wait_if_captcha(should_stop=should_stop)
             return True
 
         creds = self._credentials.get("quiz", {})
@@ -629,7 +635,7 @@ class OSMoodleController:
         # If user already opened an image puzzle ("select all squares"), wait first without clicking inputs
         joined_low = " ".join(l.text.lower() for l in lines)
         if "select all" in joined_low:
-            return await self._wait_for_login_captcha_and_submit()
+            return await self._wait_for_login_captcha_and_submit(should_stop=should_stop)
 
         self._dash_info("🔐 Login screen detected — filling credentials via OS input...")
         self.browser.save_image(img, "os_login_page")
@@ -657,7 +663,7 @@ class OSMoodleController:
         # Re-capture after filling credentials to check if login reCAPTCHA is present
         img, bbox, lines = await self.browser.capture_and_ocr(label="os_login_pre_submit")
         if detect_captcha_lines(lines) and not self._is_recaptcha_checked(img, bbox, lines):
-            return await self._wait_for_login_captcha_and_submit()
+            return await self._wait_for_login_captcha_and_submit(should_stop=should_stop)
 
         btn_xy = find_blue_button(img, bbox[0], bbox[1], lines, ["Log in", "Login", "Sign in"])
         if btn_xy:
@@ -669,7 +675,7 @@ class OSMoodleController:
         img_after, bbox_after, after_lines = await self.browser.capture_and_ocr(label="os_login_after")
         if self._is_login_screen(after_lines):
             if detect_captcha_lines(after_lines):
-                return await self._wait_for_login_captcha_and_submit()
+                return await self._wait_for_login_captcha_and_submit(should_stop=should_stop)
             logger.error("OS login failed — still on login screen")
             return False
 
@@ -684,7 +690,7 @@ class OSMoodleController:
             or ("username" in joined and "password" in joined and "log in" in joined)
         )
 
-    async def _wait_for_login_captcha_and_submit(self) -> bool:
+    async def _wait_for_login_captcha_and_submit(self, should_stop=None) -> bool:
         """
         Pause on login reCAPTCHA until solved by user (leaving browser usable).
         Exits immediately if user logs in manually, or auto-clicks 'Log in' once
@@ -696,19 +702,24 @@ class OSMoodleController:
             self.dashboard.set_status("CAPTCHA PAUSED", "🛡️")
             await self.dashboard.update()
         if self.config.get("captcha.sound_alert", True):
-            play_alert_sound(
+            await asyncio.to_thread(
+                play_alert_sound,
                 self.config.get("captcha.alert_frequency", 1000),
                 self.config.get("captcha.alert_duration", 500),
             )
 
         auto_clicked_submit = False
         while True:
+            if should_stop is not None and should_stop():
+                return False
             await asyncio.sleep(1.5)
+            if should_stop is not None and should_stop():
+                return False
             # Do NOT steal focus aggressively while user clicks CAPTCHA in Chrome
             bbox = self.browser.get_quiz_content_rect()
             try:
                 img = await asyncio.to_thread(self.browser.capture_region_safe, bbox)
-            except OSError as err:
+            except (OSError, RuntimeError) as err:
                 logger.debug(f"CAPTCHA monitor screen grab transient error: {err}")
                 await asyncio.sleep(2.0)
                 continue

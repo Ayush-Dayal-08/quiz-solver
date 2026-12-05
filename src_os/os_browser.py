@@ -16,6 +16,7 @@ import subprocess
 import time
 from typing import Any, Callable, List, Optional, Tuple
 
+from PIL import Image
 from playwright.async_api import BrowserContext, Page, Playwright, async_playwright
 
 from src.utils import Config, PROFILES_DIR, SCREENSHOTS_DIR
@@ -47,8 +48,14 @@ from src_os.os_vision import (
 logger = logging.getLogger("quiz_solver")
 
 
-def find_system_browser_exe() -> str:
-    """Locate local Chrome (or Edge fallback) executable."""
+def find_system_browser_exe(config: Optional[Config] = None) -> str:
+    """Locate Chrome/Edge via settings, QUIZ_BROWSER_PATH env var, or standard Windows paths."""
+    configured = str(config.get("browser.executable_path", "") or "").strip() if config else ""
+    if configured and os.path.exists(configured):
+        return configured
+    env_path = os.environ.get("QUIZ_BROWSER_PATH", "").strip()
+    if env_path and os.path.exists(env_path):
+        return env_path
     candidates = [
         r"C:\Program Files\Google\Chrome\Application\chrome.exe",
         r"C:\Program Files (x86)\Google\Chrome\Application\chrome.exe",
@@ -105,7 +112,7 @@ class OSBrowserManager:
         enable_dpi_awareness()
         keep_screen_awake(True)
 
-        exe_path = find_system_browser_exe()
+        exe_path = find_system_browser_exe(self.config)
 
         # 1. Launch Playwright Gemini context first and load Gemini URL
         logger.info("Launching Playwright Gemini context (background)...")
@@ -159,9 +166,9 @@ class OSBrowserManager:
             stderr=subprocess.DEVNULL,
         )
 
-        # Wait up to 10s for the newly created Quiz Chrome window handle
+        # Wait up to 20s for the newly created Quiz Chrome window handle
         self.quiz_hwnd = None
-        deadline = time.time() + 10.0
+        deadline = time.time() + 20.0
         while time.time() < deadline:
             new_hwnds = _visible_chrome_hwnds() - before_hwnds
             if new_hwnds:
@@ -226,7 +233,7 @@ class OSBrowserManager:
                     except Exception:
                         pass
 
-        await self._launch_quiz_chrome(find_system_browser_exe(), start_url)
+        await self._launch_quiz_chrome(find_system_browser_exe(self.config), start_url)
         await self.wait_for_page_load(min_wait=1.5, reload_after=None, label="fresh session")
 
     def focus_quiz(self) -> bool:
@@ -250,7 +257,7 @@ class OSBrowserManager:
             time.sleep(0.08)
             l, t, r, b = get_client_screen_rect(self.quiz_hwnd)
         if l < -10000 or t < -10000 or r <= l + 20 or b <= t + 20:
-            return (0, 0, 1280, 720)
+            raise RuntimeError("Quiz Chrome window rectangle is invalid; restore the window and retry")
         return l, t, r, b
 
     def get_quiz_content_rect(self) -> Tuple[int, int, int, int]:
@@ -512,11 +519,11 @@ class OSBrowserManager:
         last_err: Optional[Exception] = None
         for attempt in range(max_attempts):
             await self.wait_if_paused()
-            bbox = rect_fn()
             try:
+                bbox = rect_fn()
                 img = await asyncio.to_thread(capture_region, bbox)
                 return bbox, img
-            except OSError as err:
+            except (OSError, RuntimeError) as err:
                 last_err = err
                 if not warned:
                     warned = True
@@ -548,7 +555,7 @@ class OSBrowserManager:
                 self.focus_quiz()
                 try:
                     bbox, img = await self._capture_resilient(self.get_quiz_content_rect, allow_focus=True)
-                except OSError:
+                except (OSError, RuntimeError):
                     continue
                 if not self._is_black_frame(img):
                     break

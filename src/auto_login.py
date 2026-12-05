@@ -7,15 +7,13 @@
 ═══════════════════════════════════════════════════════════════
 """
 
-import asyncio
 import logging
+from urllib.parse import urlencode
 import yaml
-from pathlib import Path
-from typing import Optional
 
 from playwright.async_api import Page
 
-from src.utils import Config, take_screenshot, human_delay, CONFIG_DIR, PERSISTENT_DIR
+from src.utils import Config, take_screenshot, human_delay, PERSISTENT_DIR, harden_secret_file
 
 logger = logging.getLogger("quiz_solver")
 
@@ -52,6 +50,7 @@ class AutoLogin:
             logger.warning("credentials.yaml not found — auto-login disabled")
             return {}
         try:
+            harden_secret_file(cred_path)
             with open(cred_path, "r", encoding="utf-8") as f:
                 creds = yaml.safe_load(f) or {}
             # Validate
@@ -94,49 +93,31 @@ class AutoLogin:
         """
         try:
             url = page.url.lower()
-            page_text = ""
-            try:
-                page_text = (await page.inner_text("body")).lower()
-            except Exception:
-                pass
 
             if account_type == "quiz":
-                return await self._detect_quiz_login(page, url, page_text)
+                return await self._detect_quiz_login(page, url)
             elif account_type == "gemini":
-                return await self._detect_gemini_login(page, url, page_text)
+                return await self._detect_gemini_login(page, url)
 
         except Exception as e:
             logger.debug(f"Login detection error: {e}")
 
         return False
 
-    async def _detect_quiz_login(self, page: Page, url: str, page_text: str) -> bool:
-        """Detect AMIGO / Moodle login page."""
-        # URL-based detection — must be specifically a login URL
+    async def _detect_quiz_login(self, page: Page, url: str) -> bool:
+        """Detect AMIGO / Moodle login page without unnecessary full-body reads."""
         login_url_patterns = [
-            "login/index.php",      # Moodle login page specifically
-            "/login/",              # Generic login path
-            "amigo",                # AMIGO platform
-            "/signin",              # Sign-in page
-            "/authenticate",        # Auth page
+            "login/index.php",
+            "/login/",
+            "amigo.amityonline.com/login",
+            "/signin",
+            "/authenticate",
         ]
-        # NOTE: "/index.php" alone is NOT a login indicator
-        # (most Moodle pages contain /index.php)
         url_match = any(pattern in url for pattern in login_url_patterns)
 
-        # Content-based detection
-        content_indicators = [
-            "log in", "sign in", "welcome to amigo",
-            "enter your details", "forgot your password",
-        ]
-        # "login" and "username" alone are too common on Moodle pages
-        # so we don't count them individually
-        content_match = sum(1 for ind in content_indicators if ind in page_text)
-
-        # Element-based detection — look for login form elements
+        # Element-based detection — look for login form elements first (fast, no body read)
         has_username_field = False
         has_password_field = False
-        has_login_button = False
 
         username_selectors = [
             "input[name='username']", "input[id='username']",
@@ -166,34 +147,29 @@ class AutoLogin:
             except Exception:
                 continue
 
-        login_button_selectors = [
-            "button[id='loginbtn']", "input[id='loginbtn']",
-            "button:has-text('Log in')", "button:has-text('Login')",
-            "button:has-text('Sign in')", "input[type='submit']",
-            "button[type='submit']",
-        ]
-        for sel in login_button_selectors:
-            try:
-                el = await page.query_selector(sel)
-                if el and await el.is_visible():
-                    has_login_button = True
-                    break
-            except Exception:
-                continue
-
-        # Decision: STRICT — need BOTH form fields visible
         if has_username_field and has_password_field:
             logger.info("🔐 Quiz login page detected (form fields)")
             return True
 
-        # URL-based: only if URL is specifically a login URL AND content matches
-        if url_match and content_match >= 2:
-            logger.info("🔐 Quiz login page detected (login URL + content)")
-            return True
+        # Lazily read body text ONLY if URL looks like a login route
+        if url_match:
+            page_text = ""
+            try:
+                page_text = (await page.inner_text("body")).lower()
+            except Exception:
+                pass
+            content_indicators = [
+                "log in", "sign in", "welcome to amigo",
+                "enter your details", "forgot your password",
+            ]
+            content_match = sum(1 for ind in content_indicators if ind in page_text)
+            if content_match >= 2:
+                logger.info("🔐 Quiz login page detected (login URL + content)")
+                return True
 
         return False
 
-    async def _detect_gemini_login(self, page: Page, url: str, page_text: str) -> bool:
+    async def _detect_gemini_login(self, page: Page, url: str) -> bool:
         """Detect if user needs to log in to Gemini/Google."""
         google_login_indicators = [
             "accounts.google.com", "signin", "sign in with google",
@@ -205,19 +181,22 @@ class AutoLogin:
             logger.info("🔐 Google sign-in page detected")
             return True
 
-        if sum(1 for ind in google_login_indicators if ind in page_text.lower()) >= 2:
-            logger.info("🔐 Google sign-in page detected (content)")
-            return True
+        body_text = ""
+        if any(k in url for k in ("signin", "servicelogin", "gemini.google.com")):
+            if "gemini.google.com" in url:
+                await page.wait_for_timeout(3000)
+            try:
+                body_text = (await page.inner_text("body")).lower()
+            except Exception:
+                pass
+            if sum(1 for ind in google_login_indicators if ind in body_text) >= 2:
+                logger.info("🔐 Google sign-in page detected (content)")
+                return True
 
         # Check if on Gemini page but NOT logged in
         # (Gemini shows "Sign in" button and "Sign in to connect..." when not logged in)
         if "gemini.google.com" in url:
             try:
-                # Wait a bit for the SPA to render the UI elements
-                await page.wait_for_timeout(3000)
-                
-                body_text = page_text if page_text else (await page.inner_text("body")).lower()
-                
                 # Check for "Sign in to try tools" from the screenshot dropdown
                 if "sign in to try tools" in body_text:
                     logger.info("🔐 Gemini page detected WITHOUT login (promo text visible)")
@@ -432,14 +411,19 @@ class AutoLogin:
             # ── Step 0: If on Gemini page, navigate directly to Google login ──
             if "gemini.google.com" in page.url:
                 logger.info("On Gemini page (not logged in) — navigating to Google login...")
-                google_login_url = (
-                    "https://accounts.google.com/v3/signin/identifier"
-                    "?continue=https://gemini.google.com/signin"
-                    "?continue%3Dhttps://gemini.google.com/app"
-                    "&followup=https://gemini.google.com/signin"
-                    "?continue%3Dhttps://gemini.google.com/app"
-                    "&passive=1209600"
-                    "&flowName=GlifWebSignIn&flowEntry=ServiceLogin"
+                gemini_target = str(
+                    self.config.get("gemini.url", "https://gemini.google.com/app")
+                    or "https://gemini.google.com/app"
+                )
+                signin_url = "https://gemini.google.com/signin?" + urlencode({"continue": gemini_target})
+                google_login_url = "https://accounts.google.com/v3/signin/identifier?" + urlencode(
+                    {
+                        "continue": signin_url,
+                        "followup": signin_url,
+                        "passive": "1209600",
+                        "flowName": "GlifWebSignIn",
+                        "flowEntry": "ServiceLogin",
+                    }
                 )
                 await page.goto(google_login_url, wait_until="domcontentloaded", timeout=15000)
                 await human_delay(2.0, 0.5)

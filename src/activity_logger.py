@@ -9,11 +9,8 @@
 ═══════════════════════════════════════════════════════════════
 """
 
-import logging
-import os
 from datetime import datetime
 from pathlib import Path
-from typing import Optional
 
 # Project dirs
 PROJECT_DIR = Path(__file__).parent.parent

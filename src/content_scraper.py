@@ -10,11 +10,10 @@
 import logging
 import re
 from pathlib import Path
-from typing import Optional
 
 from playwright.async_api import Page
 
-from src.utils import human_delay, take_screenshot
+from src.utils import human_delay
 
 logger = logging.getLogger("quiz_solver")
 

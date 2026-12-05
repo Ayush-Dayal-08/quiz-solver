@@ -11,19 +11,17 @@
 ═══════════════════════════════════════════════════════════════
 """
 
-import asyncio
 import logging
 import time
-from typing import Optional
 
 from rich.console import Console
-from rich.prompt import Prompt, Confirm
+from rich.prompt import Prompt
 from rich.table import Table
 from rich import box
 
 from src.utils import (
     Config, QuizQuestion, take_screenshot, human_delay,
-    hash_question,
+    call_with_optional_kwargs,
 )
 from src.browser_manager import BrowserManager
 from src.memory_manager import MemoryManager
@@ -733,55 +731,29 @@ class Orchestrator:
 
         Ignores completion status — always includes everything.
         """
-        topics = []
-        quizzes = []
-        assessments = []
-        feedbacks = []
-
-        for item in items:
-            itype = item.get("item_type", "unknown")
-            if itype == "topic":
-                topics.append(item)
-            elif itype == "quiz":
-                quizzes.append(item)
-            elif itype == "assessment":
-                assessments.append(item)
-            elif itype == "feedback":
-                feedbacks.append(item)
-
-        # Sort topics and quizzes by quiz_number
         def sort_key(item):
             num = item.get("quiz_number", "99.99.99")
             try:
-                parts = [int(p) for p in num.split(".")]
-                return tuple(parts)
+                return tuple(int(p) for p in str(num).split("."))
             except (ValueError, AttributeError):
                 return (99, 99, 99)
 
-        topics.sort(key=sort_key)
-        quizzes.sort(key=sort_key)
+        # Interleave topics and quizzes cleanly by numeric quiz_number order
+        # so unmatched quizzes stay in place instead of trailing at the end.
+        feedbacks = []
+        indexed_work = []
+        for idx, item in enumerate(items):
+            itype = item.get("item_type", "unknown")
+            if itype == "feedback":
+                feedbacks.append(item)
+            elif itype in ("topic", "quiz"):
+                type_rank = 0 if itype == "topic" else 1
+                indexed_work.append((sort_key(item), type_rank, idx, item))
 
-        # Interleave: topic_1.1.1 → quiz_1.1.1 → topic_1.1.2 → quiz_1.1.2
-        ordered = []
-        quiz_by_num = {q.get("quiz_number"): q for q in quizzes}
-        used_quiz_nums = set()
+        indexed_work.sort(key=lambda row: (row[0], row[1], row[2]))
+        ordered = [row[3] for row in indexed_work]
 
-        for topic in topics:
-            topic_num = topic.get("quiz_number")
-            ordered.append(topic)
-
-            # Find matching quiz for this topic number
-            if topic_num and topic_num in quiz_by_num:
-                ordered.append(quiz_by_num[topic_num])
-                used_quiz_nums.add(topic_num)
-
-        # Add any quizzes that didn't have a matching topic
-        for quiz in quizzes:
-            if quiz.get("quiz_number") not in used_quiz_nums:
-                ordered.append(quiz)
-
-        # Assessment and feedback come last (NOT added here — handled separately)
-        # But DO add feedbacks to the queue
+        # Assessment and feedback come last (assessments handled separately)
         ordered.extend(feedbacks)
 
         return ordered
@@ -895,11 +867,14 @@ class Orchestrator:
         console.print("  [bold]or 'skip' to skip it.[/]")
         console.print()
 
-        user_input = Prompt.ask(
-            "[bold bright_yellow]Assessment[/]",
-            choices=["proceed", "skip"],
-            default="proceed",
-        )
+        if hasattr(self.dashboard, "request_assessment_permission"):
+            user_input = await self.dashboard.request_assessment_permission()
+        else:
+            user_input = Prompt.ask(
+                "[bold bright_yellow]Assessment[/]",
+                choices=["proceed", "skip"],
+                default="proceed",
+            )
 
         if user_input.lower() == "skip":
             self.dashboard.log_info("Assessment skipped by user")
@@ -1177,8 +1152,6 @@ class Orchestrator:
 
         These are not graded — random selection is fine.
         """
-        import random
-
         item_text = feedback_item.get("text", "Feedback")
         self.activity.log_info("FEEDBACK", f"Processing feedback form: {item_text}")
 
@@ -1241,7 +1214,7 @@ class Orchestrator:
             logger.info(f"Found {radio_groups} feedback question groups")
 
             # Click random radio for each group (prefer 6-9 for realism)
-            await page.evaluate("""
+            selected_groups = await page.evaluate("""
                 () => {
                     const groups = {};
                     const radios = document.querySelectorAll('input[type="radio"]');
@@ -1253,18 +1226,22 @@ class Orchestrator:
                         }
                     });
 
+                    let clicked = 0;
                     for (const name in groups) {
                         const options = groups[name];
                         const start = Math.max(0, Math.floor(options.length * 0.5));
                         const end = Math.min(options.length - 1, Math.floor(options.length * 0.9));
                         const idx = start + Math.floor(Math.random() * (end - start + 1));
                         options[idx].click();
+                        clicked += 1;
                     }
+                    return clicked;
                 }
             """)
 
-            await human_delay(1.0, 0.3)
-            logger.info("✓ Selected random answers for feedback questions")
+            if selected_groups:
+                await human_delay(1.0, 0.3)
+                logger.info(f"✓ Selected random answers for {selected_groups} feedback group(s)")
 
             # Step 3: Click "Submit your answers"
             submit_selectors = [
@@ -1274,6 +1251,7 @@ class Orchestrator:
                 '.btn-primary:has-text("Submit")',
             ]
 
+            submitted = False
             for selector in submit_selectors:
                 try:
                     btn = await page.query_selector(selector)
@@ -1281,9 +1259,15 @@ class Orchestrator:
                         await btn.click()
                         await human_delay(2.0, 0.5)
                         logger.info("✓ Submitted feedback form")
+                        submitted = True
                         break
                 except Exception:
                     continue
+
+            if not submitted or (radio_groups and not selected_groups):
+                logger.warning("Feedback form not submitted — no feedback answers/submit action succeeded")
+                self.activity.log_warning("FEEDBACK", "Feedback form not submitted")
+                return False
 
             # Step 4: Click "Continue"
             continue_selectors = [
@@ -1304,7 +1288,7 @@ class Orchestrator:
                 except Exception:
                     continue
 
-            self.activity.log_success("FEEDBACK", f"Feedback form completed ✓")
+            self.activity.log_success("FEEDBACK", "Feedback form completed ✓")
             return True
 
         except Exception as e:
@@ -1353,9 +1337,18 @@ class Orchestrator:
             except Exception as e:
                 logger.warning(f"Could not start new Gemini chat: {e}")
 
-            # Landing Page: Click "Attempt quiz"
+            # Landing Page: Click "Attempt quiz" (on retry, return from results page first)
             page = await self.browser.get_quiz_page()
             await self._ensure_quiz_logged_in(page)
+
+            if attempt > 0:
+                quiz_url = quiz_item.get("url") or ""
+                if quiz_url:
+                    try:
+                        await page.goto(quiz_url, wait_until="domcontentloaded", timeout=20000)
+                        await human_delay(1.5, 0.5)
+                    except Exception as e:
+                        logger.warning(f"Could not return to quiz landing page: {e}")
 
             clicked = await self.navigator.click_attempt_quiz(page)
             if clicked:
@@ -1420,8 +1413,10 @@ class Orchestrator:
 
                 self.activity.log_grade(quiz_num, grade, marks, passed)
 
-                self.memory.save_quiz_result(
-                    module_num, quiz_num, grade, marks, attempt + 1
+                call_with_optional_kwargs(
+                    self.memory.save_quiz_result,
+                    module_num, quiz_num, grade, marks, attempt + 1,
+                    pass_threshold=min_grade,
                 )
 
                 if passed:
@@ -1465,6 +1460,7 @@ class Orchestrator:
         Returns True if all questions were answered.
         """
         all_answered = True
+        answered_any = False
         page_num = 1
 
         while True:
@@ -1513,7 +1509,9 @@ class Orchestrator:
                 await self.dashboard.update()
 
                 success = await self._solve_single_question(page, question)
-                if not success:
+                if success:
+                    answered_any = True
+                else:
                     all_answered = False
 
                 self._total_questions_answered += 1
@@ -1529,6 +1527,8 @@ class Orchestrator:
             else:
                 break
 
+        if not answered_any:
+            return False
         return all_answered
 
     # ═══════════════════════════════════════════════════════════
@@ -1545,10 +1545,12 @@ class Orchestrator:
 
         # Track for possible cache invalidation on quiz failure
         if hasattr(self, '_current_quiz_questions'):
-            self._current_quiz_questions.append(q_text)
+            self._current_quiz_questions.append((q_text, question.options))
 
         # ── Check answer cache first ──
-        cached = self.memory.get_cached_answer(q_text)
+        cached = call_with_optional_kwargs(
+            self.memory.get_cached_answer, q_text, options=question.options
+        )
         if cached:
             self.activity.log_info("CACHE",
                 f"Found cached answer for Q{question.question_number}",
@@ -1627,8 +1629,10 @@ class Orchestrator:
             if success:
                 self.activity.log_answer_selected(
                     match.option.letter, match.option.text)
-                self.memory.cache_answer(
-                    q_text, match.option.letter, match.option.text, match.confidence
+                call_with_optional_kwargs(
+                    self.memory.cache_answer,
+                    q_text, match.option.letter, match.option.text, match.confidence,
+                    options=question.options,
                 )
                 self.dashboard.log_success(
                     f"Q{question.question_number}: {match.option.letter}) "
@@ -1656,8 +1660,10 @@ class Orchestrator:
                 if success:
                     self.activity.log_answer_selected(
                         match.option.letter, match.option.text)
-                    self.memory.cache_answer(
-                        q_text, match.option.letter, match.option.text, match.confidence
+                    call_with_optional_kwargs(
+                        self.memory.cache_answer,
+                        q_text, match.option.letter, match.option.text, match.confidence,
+                        options=question.options,
                     )
                     self.dashboard.log_warning(
                         f"Q{question.question_number}: {match.option.letter}) "
@@ -1731,16 +1737,53 @@ class Orchestrator:
 
 
     async def _select_fallback(self, page, question: QuizQuestion) -> bool:
-        """Fallback: select the first unanswered option (better than nothing)."""
-        if question.options:
-            opt = question.options[0]
-            self.activity.log_warning("FALLBACK",
-                f"Selecting first option as fallback for Q{question.question_number}",
-                f"Selected: {opt.letter}) {opt.text[:50]}")
-            await human_delay(1.0, 0.3)
-            page = await self.browser.get_quiz_page()
-            return await self.scraper.select_option(page, opt, question.question_number)
-        return False
+        """
+        Fallback when Gemini produces no confident match: score option keyword overlap
+        against the question stem. Skip unanswered when no option has overlap instead
+        of blindly biasing Option A (L-08).
+        """
+        import re as _re
+
+        if not question.options:
+            return False
+
+        stopwords = {
+            "the", "and", "for", "that", "this", "with", "from", "what",
+            "which", "when", "where", "how", "are", "was", "were", "will",
+            "into", "not", "all", "can", "use", "used", "using", "following",
+        }
+        q_tokens = {
+            t for t in _re.findall(r"[a-z0-9]+", (question.question_text or "").lower())
+            if len(t) >= 3 and t not in stopwords
+        }
+        best_opt = None
+        best_score = 0
+        if q_tokens:
+            for opt in question.options:
+                o_tokens = {
+                    t for t in _re.findall(r"[a-z0-9]+", (opt.text or "").lower())
+                    if len(t) >= 3 and t not in stopwords
+                }
+                score = len(q_tokens & o_tokens)
+                if score > best_score:
+                    best_score = score
+                    best_opt = opt
+
+        if best_opt is None or best_score <= 0:
+            self.activity.log_warning(
+                "FALLBACK",
+                f"No keyword overlap for Q{question.question_number} — skipping unanswered",
+            )
+            return False
+
+        self.activity.log_warning(
+            "FALLBACK",
+            f"Keyword overlap fallback (score={best_score}) for Q{question.question_number}",
+            f"Selected: {best_opt.letter}) {best_opt.text[:50]}",
+        )
+        await human_delay(1.0, 0.3)
+        page = await self.browser.get_quiz_page()
+        return await self.scraper.select_option(page, best_opt, question.question_number)
 
     # ═══════════════════════════════════════════════════════════
     #  SUBMISSION LOOP

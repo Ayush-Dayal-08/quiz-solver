@@ -8,15 +8,13 @@
 ═══════════════════════════════════════════════════════════════
 """
 
-import asyncio
 import logging
-from typing import Optional
 
 from playwright.async_api import Page
 
 from src.utils import (
     Config, take_screenshot, human_delay,
-    try_selectors, try_click, extract_grade_percentage, extract_marks,
+    extract_grade_percentage, extract_marks,
 )
 
 logger = logging.getLogger("quiz_solver")
@@ -102,36 +100,43 @@ class SubmissionHandler:
                 except Exception:
                     pass
 
-            result["total_questions"] = len(rows)
-
-            for idx, row in enumerate(rows):
+            for row in rows:
                 try:
-                    # Get the status text from the row
+                    # Only count table rows that actually contain a status cell
                     status_text = ""
+                    has_status_cell = False
 
-                    # Try specific status cell selector
                     for sel in self.sel_status_cell:
                         try:
                             cell = await row.query_selector(sel)
                             if cell:
-                                status_text = await cell.inner_text()
+                                status_text = (await cell.inner_text() or "").strip()
+                                has_status_cell = True
                                 break
                         except Exception:
                             continue
 
-                    if not status_text:
-                        # Fallback: get all text from the row
-                        status_text = await row.inner_text()
+                    if not has_status_cell:
+                        row_text = (await row.inner_text() or "").lower()
+                        if any(kw in row_text for kw in ("not yet answered", "no answer", "answer saved", "answered")):
+                            status_text = row_text
+                        else:
+                            continue
 
                     status_lower = status_text.lower().strip()
+                    if not status_lower or status_lower in ("state", "status"):
+                        continue
+
+                    result["total_questions"] += 1
+                    q_num = result["total_questions"]
 
                     if "not yet answered" in status_lower or "no answer" in status_lower:
                         result["all_answered"] = False
                         result["unanswered_count"] += 1
-                        result["unanswered_numbers"].append(idx + 1)
+                        result["unanswered_numbers"].append(q_num)
 
                 except Exception as e:
-                    logger.debug(f"Error checking row {idx}: {e}")
+                    logger.debug(f"Error checking summary row: {e}")
                     continue
 
             logger.info(
@@ -168,12 +173,6 @@ class SubmissionHandler:
             try:
                 btn = await page.wait_for_selector(selector, timeout=5000, state="visible")
                 if btn:
-                    text = (await btn.inner_text()).lower() if hasattr(btn, 'inner_text') else ""
-                    try:
-                        text = (await btn.get_attribute("value") or "").lower()
-                    except Exception:
-                        pass
-
                     await btn.click()
                     await human_delay(1.0, 0.3)
                     logger.info("✓ Clicked 'Submit all and finish'")
@@ -452,8 +451,7 @@ class SubmissionHandler:
         """Detect if the current page is the quiz Results page."""
         try:
             page_text = (await page.inner_text("body")).lower()
-            if ("your attempt" in page_text or "highest grade" in page_text or
-                    "re-attempt quiz" in page_text):
+            if "your attempt" in page_text or "highest grade" in page_text or "final grade" in page_text:
                 return True
         except Exception:
             pass

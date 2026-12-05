@@ -15,7 +15,7 @@ from typing import Dict, List, Optional, Set, Tuple
 from PIL import Image
 
 from src.memory_manager import MemoryManager
-from src.utils import Config, human_delay
+from src.utils import Config, call_with_optional_kwargs
 from src_os.gemini_vision import GeminiVisionHelper, parse_vision_answers
 from src_os.os_browser import OSBrowserManager
 from src_os.os_input import click_at, question_jitter_delay
@@ -623,7 +623,15 @@ class OSQuizSolver:
                     del self.memory.answer_cache[bk]
             for b in pending:
                 has_valid_stem = len((b.question_text or "").strip()) >= 8
-                cached = self.memory.get_cached_answer(b.question_text) if has_valid_stem else None
+                cached = (
+                    call_with_optional_kwargs(
+                        self.memory.get_cached_answer,
+                        b.question_text,
+                        options=b.option_lines,
+                    )
+                    if has_valid_stem
+                    else None
+                )
                 if cached:
                     specs_by_q[b.q_num] = [{
                         "letter": cached.get("answer_letter", ""),
@@ -677,9 +685,8 @@ class OSQuizSolver:
         for b in to_ask:
             specs = parsed.get(b.q_num, [])
             if not specs:
-                logger.warning(f"Q{b.q_num}: No answer parsed — clicking first option fallback")
-                specs = [{"letter": "A", "text": b.option_lines[0].text}]
-                from_fallback_qs.add(b.q_num)
+                logger.warning(f"Q{b.q_num}: No answer parsed — leaving unanswered (skipping blind Option A)")
+                continue
             specs_by_q[b.q_num] = specs
 
         return specs_by_q, from_cache_qs, from_fallback_qs
@@ -748,11 +755,13 @@ class OSQuizSolver:
                     and len(specs) == 1
                     and len((b.question_text or "").strip()) >= 8
                 ):
-                    self.memory.cache_answer(
+                    call_with_optional_kwargs(
+                        self.memory.cache_answer,
                         b.question_text,
                         specs[0].get("letter", ""),
                         specs[0].get("text", ""),
                         0.90,
+                        options=b.option_lines,
                     )
             else:
                 logger.warning(f"Q{b.q_num}: Could not match option on screen")

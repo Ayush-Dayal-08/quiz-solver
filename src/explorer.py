@@ -10,12 +10,13 @@
 import re
 import logging
 from typing import Optional
+from urllib.parse import urljoin
 
 from playwright.async_api import Page
 
 from src.utils import (
     Config, SidebarItem, parse_quiz_number, is_quiz_item,
-    take_screenshot, human_delay, try_selectors,
+    take_screenshot, human_delay,
 )
 from src.memory_manager import MemoryManager
 
@@ -84,6 +85,11 @@ class Explorer:
                             if itype == "topic" and not item.get("quiz_number"):
                                 cache_valid = False
                                 break
+                        if cache_valid:
+                            for item in items:
+                                if item.get("item_type") in ("quiz", "topic") and not item.get("url"):
+                                    cache_valid = False
+                                    break
                         if not cache_valid:
                             break
 
@@ -157,8 +163,8 @@ class Explorer:
 
             # Save to memory
             items_dicts = [self._item_to_dict(item) for item in items]
-            self.memory.set_site_map(module_key, items_dicts)
-            result[module_key] = {"items": items_dicts}
+            self.memory.set_site_map(module_key, items_dicts, module_name=module_name)
+            result[module_key] = {"items": items_dicts, "module_name": module_name}
 
             quiz_count = sum(1 for i in items if i.is_quiz)
             logger.info(
@@ -461,6 +467,7 @@ class Explorer:
 
         # Log URL capture result for debugging
         if url:
+            url = urljoin(page.url, url)
             logger.debug(f"  URL captured: {url[:80]}")
         else:
             logger.debug(f"  No URL found for: {text[:50]}")

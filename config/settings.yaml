@@ -57,6 +57,8 @@ browser:
   viewport_height: 768
   # User agent string (optional — leave empty for default)
   user_agent: ""
+  # Explicit Chrome/Edge executable path (optional — leave empty for auto-detect)
+  executable_path: ""
 
 # --- Answer Matching ---
 matching:
@@ -87,3 +89,7 @@ exploration:
   force_re_explore: false
   # Timeout (seconds) for each page load during exploration
   page_load_timeout: 15
+
+# --- Assessment ---
+assessment:
+  auto_proceed: true

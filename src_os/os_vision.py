@@ -11,6 +11,7 @@ import json
 import logging
 import os
 from pathlib import Path
+import queue
 import re
 import subprocess
 import tempfile
@@ -147,9 +148,38 @@ class WinOcrWorker:
             encoding="utf-8",
             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
         )
-        ready = self._proc.stdout.readline().strip()
+        ready = self._read_line_with_timeout(timeout=20.0).strip()
         if ready != "READY":
+            self.close()
             raise RuntimeError(f"WinRT OCR worker failed to start: {ready}")
+
+    def _read_line_with_timeout(self, timeout: float = 25.0) -> str:
+        """Read one stdout line from persistent PowerShell OCR worker with hang watchdog."""
+        if self._proc is None or self._proc.stdout is None:
+            raise RuntimeError("WinRT OCR worker is not running")
+        out_q: queue.Queue = queue.Queue(maxsize=1)
+        proc = self._proc
+
+        def _reader():
+            try:
+                out_q.put(proc.stdout.readline())
+            except Exception as exc:
+                out_q.put(exc)
+
+        threading.Thread(target=_reader, daemon=True).start()
+        try:
+            item = out_q.get(timeout=max(0.05, float(timeout)))
+        except queue.Empty:
+            try:
+                proc.kill()
+            except Exception:
+                pass
+            if self._proc is proc:
+                self._proc = None
+            raise TimeoutError(f"Windows OCR worker did not respond within {timeout:.0f}s")
+        if isinstance(item, BaseException):
+            raise item
+        return item
 
     def recognize_path_sync(
         self, image_path: Path, offset_x: int = 0, offset_y: int = 0
@@ -157,16 +187,25 @@ class WinOcrWorker:
         """Run OCR synchronously on an image file and offset coords to screen space."""
         resolved = str(Path(image_path).resolve())
         with self._lock:
-            self._ensure_started()
-            self._proc.stdin.write(resolved + "\n")
-            self._proc.stdin.flush()
-            raw = self._proc.stdout.readline().strip()
-            if not raw:
+            last_err: Optional[Exception] = None
+            raw = ""
+            for attempt in range(2):
+                try:
+                    self._ensure_started()
+                    self._proc.stdin.write(resolved + "\n")
+                    self._proc.stdin.flush()
+                    raw = self._read_line_with_timeout(timeout=25.0).strip()
+                    if raw:
+                        last_err = None
+                        break
+                except (TimeoutError, OSError, BrokenPipeError) as exc:
+                    last_err = exc
+                self.close()
                 self._proc = None
-                self._ensure_started()
-                self._proc.stdin.write(resolved + "\n")
-                self._proc.stdin.flush()
-                raw = self._proc.stdout.readline().strip()
+            if last_err is not None:
+                raise last_err
+            if not raw:
+                raise RuntimeError("WinRT OCR worker returned empty response")
 
         data = json.loads(raw)
         if not data.get("ok"):

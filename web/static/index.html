@@ -1,0 +1,672 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="data:,">
+<title>Quiz Solver v3 — Web Command Center</title>
+<style>
+  :root{
+    --bg:#080c16; --panel:#101827; --panel2:#152034; --border:#233350;
+    --text:#e7eefc; --muted:#8ea3c8; --accent:#38bdf8; --accent2:#2563eb;
+    --green:#22c55e; --amber:#f59e0b; --red:#ef4444; --violet:#a78bfa;
+    --mono:ui-monospace,SFMono-Regular,"Cascadia Code",Consolas,monospace;
+  }
+  *{box-sizing:border-box;margin:0;padding:0}
+  html,body{height:100%}
+  body{
+    background:
+      radial-gradient(1200px 600px at 10% -10%, rgba(56,189,248,.12), transparent 60%),
+      radial-gradient(900px 500px at 100% 0%, rgba(37,99,235,.10), transparent 55%),
+      var(--bg);
+    color:var(--text);
+    font-family:Inter,ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;
+    font-size:14px; line-height:1.45; padding:18px;
+  }
+  .topbar{
+    display:flex;align-items:center;justify-content:space-between;gap:14px;flex-wrap:wrap;
+    background:linear-gradient(180deg,rgba(21,32,52,.92),rgba(16,24,39,.92));
+    border:1px solid var(--border);border-radius:16px;padding:14px 18px;margin-bottom:16px;
+    box-shadow:0 18px 50px rgba(0,0,0,.35);
+  }
+  .brand{display:flex;align-items:center;gap:12px}
+  .logo{
+    width:42px;height:42px;border-radius:12px;display:grid;place-items:center;font-size:21px;
+    background:linear-gradient(135deg,var(--accent),var(--accent2));color:#fff;
+    box-shadow:0 8px 24px rgba(56,189,248,.35);
+  }
+  .brand h1{font-size:17px;letter-spacing:.2px}
+  .brand p{font-size:11.5px;color:var(--muted);margin-top:2px}
+  .pills{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+  .pill{
+    display:inline-flex;align-items:center;gap:7px;padding:5px 11px;border-radius:999px;
+    background:#0b1322;border:1px solid var(--border);color:var(--muted);font-size:12px;font-weight:600;
+  }
+  .pill .dot{width:8px;height:8px;border-radius:50%;background:var(--muted)}
+  .pill.live{border-color:rgba(34,197,94,.55);color:#86efac}
+  .pill.live .dot{background:var(--green);box-shadow:0 0 0 4px rgba(34,197,94,.15)}
+  .pill.warn{border-color:rgba(245,158,11,.5);color:#fde68a}.pill.warn .dot{background:var(--amber)}
+  .pill.err{border-color:rgba(239,68,68,.5);color:#fca5a5}.pill.err .dot{background:var(--red)}
+  .pill.info{border-color:rgba(56,189,248,.45);color:#bae6fd}.pill.info .dot{background:var(--accent)}
+
+  .layout{display:grid;grid-template-columns:minmax(0,1.55fr) minmax(340px,.9fr);gap:16px}
+  @media(max-width:1100px){.layout{grid-template-columns:1fr}}
+  .card{
+    background:linear-gradient(180deg,rgba(21,32,52,.85),rgba(16,24,39,.88));
+    border:1px solid var(--border);border-radius:16px;padding:16px 17px;margin-bottom:16px;
+    box-shadow:0 14px 40px rgba(0,0,0,.22);
+  }
+  .card h2{
+    font-size:11.5px;text-transform:uppercase;letter-spacing:.11em;color:var(--muted);
+    margin-bottom:12px;display:flex;align-items:center;justify-content:space-between;gap:10px;
+  }
+  .card h2 .tag{font-size:10.5px;letter-spacing:.02em;text-transform:none;color:var(--accent);background:rgba(56,189,248,.1);border:1px solid rgba(56,189,248,.25);padding:2px 8px;border-radius:999px}
+
+  .form-grid{display:grid;grid-template-columns:repeat(12,1fr);gap:10px}
+  .field{display:flex;flex-direction:column;gap:5px}
+  .field.span-3{grid-column:span 3}.field.span-4{grid-column:span 4}.field.span-6{grid-column:span 6}.field.span-12{grid-column:span 12}
+  @media(max-width:820px){.field.span-3,.field.span-4,.field.span-6{grid-column:span 6}}
+  label{font-size:10.5px;text-transform:uppercase;letter-spacing:.08em;color:var(--muted);font-weight:700}
+  input,select{
+    background:#0a1120;border:1px solid var(--border);border-radius:10px;color:var(--text);
+    padding:10px 11px;font-size:13px;font-family:var(--mono);outline:none;transition:border .15s,box-shadow .15s;
+  }
+  input:focus,select:focus{border-color:var(--accent);box-shadow:0 0 0 3px rgba(56,189,248,.12)}
+  .checks{display:flex;gap:14px;flex-wrap:wrap;align-items:center;margin-top:4px}
+  .check{display:flex;align-items:center;gap:7px;font-size:12.5px;color:var(--muted);cursor:pointer}
+  .check input{width:15px;height:15px;accent-color:var(--accent)}
+  .actions{display:flex;gap:9px;flex-wrap:wrap;margin-top:14px}
+  .btn{
+    border:1px solid var(--border);background:#111b2d;color:var(--text);border-radius:10px;
+    padding:10px 16px;font-size:13px;font-weight:700;cursor:pointer;transition:.15s;letter-spacing:.01em;
+  }
+  .btn:hover{border-color:#33507c;background:#16243a}
+  .btn.primary{background:linear-gradient(135deg,var(--accent),var(--accent2));border-color:transparent;color:#fff;box-shadow:0 8px 22px rgba(37,99,235,.35)}
+  .btn.primary:hover{filter:brightness(1.08)}
+  .btn.danger{background:rgba(239,68,68,.12);border-color:rgba(239,68,68,.45);color:#fca5a5}
+  .btn.paused{background:rgba(34,197,94,.16);border-color:rgba(34,197,94,.5);color:#86efac}
+  .btn.ghost{background:transparent}
+  .btn:disabled{opacity:.45;cursor:not-allowed;filter:none}
+
+  .stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(122px,1fr));gap:10px}
+  .stat{background:#0b1322;border:1px solid var(--border);border-radius:12px;padding:11px 12px}
+  .stat .k{font-size:10px;color:var(--muted);text-transform:uppercase;letter-spacing:.08em;font-weight:700}
+  .stat .v{font-size:18px;font-weight:800;margin-top:3px;font-family:var(--mono);word-break:break-word}
+  .stat.compact .v{font-size:15px}
+  .stat.green .v{color:var(--green)}.stat.red .v{color:var(--red)}.stat.amber .v{color:var(--amber)}.stat.blue .v{color:var(--accent)}
+
+  .kv{display:grid;grid-template-columns:118px 1fr;gap:7px 12px;font-size:12.5px}
+  .kv .k{color:var(--muted);font-weight:600}
+  .kv .v{font-family:var(--mono);color:var(--text);word-break:break-word}
+  .bar{height:8px;border-radius:999px;background:#0a1120;border:1px solid var(--border);overflow:hidden;margin-top:12px}
+  .bar > i{display:block;height:100%;width:0;background:linear-gradient(90deg,var(--accent),var(--green));transition:width .35s}
+  .prog-meta{display:flex;justify-content:space-between;font-size:12px;color:var(--muted);margin-bottom:6px}
+
+  .chart-wrap{background:#070b14;border:1px solid var(--border);border-radius:10px;padding:8px 8px 4px;margin-top:10px}
+  #timeChartSvg{width:100%;height:190px;display:block;overflow:visible}
+  .pill-btn{
+    cursor:pointer;background:#0b1322;color:var(--muted);border:1px solid var(--border);
+    border-radius:999px;padding:3px 10px;font-size:11px;font-weight:600;
+  }
+  .pill-btn.active{background:rgba(56,189,248,.18);border-color:var(--accent);color:var(--text)}
+
+  .log{
+    background:#070b14;border:1px solid var(--border);border-radius:12px;padding:10px 12px;
+    height:300px;overflow:auto;font-family:var(--mono);font-size:12px;line-height:1.65;
+  }
+  .log .line{padding:2px 0;border-bottom:1px solid rgba(35,51,80,.35);white-space:pre-wrap;word-break:break-word}
+  .log .t{color:#64748b;margin-right:8px}
+  .log .ok{color:#86efac}.log .warn{color:#fde68a}.log .err{color:#fca5a5}
+  .empty{color:var(--muted);text-align:center;padding:28px 10px;font-size:12.5px}
+
+  .shot{
+    background:#05080f;border:1px solid var(--border);border-radius:12px;min-height:260px;
+    display:grid;place-items:center;overflow:hidden;position:relative;
+  }
+  .shot img{width:100%;height:auto;display:block;max-height:400px;object-fit:contain}
+  .shot .empty{position:absolute}
+  .shot-badge{position:absolute;top:8px;right:8px;background:rgba(8,12,22,.85);border:1px solid var(--border);color:var(--muted);font-size:10.5px;padding:4px 8px;border-radius:999px}
+
+  .queue{display:flex;flex-direction:column;gap:4px;max-height:240px;overflow:auto}
+  .qitem{display:flex;justify-content:space-between;gap:10px;font-size:12px;padding:7px 9px;border-radius:8px;background:#0b1322;border:1px solid transparent}
+  .qitem .n{color:var(--muted);font-family:var(--mono);min-width:34px}
+  .qitem.current{border-color:rgba(56,189,248,.5);background:rgba(56,189,248,.10)}
+  .qitem.done{color:#86efac}.qitem.failed{color:#fca5a5}.qitem.pending{color:var(--muted)}
+  .badge{font-size:10px;padding:2px 7px;border-radius:6px;background:#111b2d;border:1px solid var(--border);color:var(--muted);text-transform:uppercase;letter-spacing:.04em}
+
+  table{width:100%;border-collapse:collapse;font-size:12px}
+  th,td{text-align:left;padding:7px 8px;border-bottom:1px solid rgba(35,51,80,.45)}
+  th{color:var(--muted);font-size:10px;text-transform:uppercase;letter-spacing:.07em}
+  td{font-family:var(--mono)}
+  .pass{color:#86efac}.fail{color:#fca5a5}
+
+  .modal{position:fixed;inset:0;background:rgba(3,6,12,.72);backdrop-filter:blur(4px);display:none;place-items:center;padding:18px;z-index:50}
+  .modal.show{display:grid}
+  .modal .box{width:min(640px,100%);max-height:88vh;overflow:auto;background:var(--panel);border:1px solid var(--border);border-radius:16px;padding:18px}
+  .modal h3{font-size:15px;margin-bottom:12px}
+  .settings-grid{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+  @media(max-width:640px){.settings-grid{grid-template-columns:1fr}}
+  .toast{position:fixed;right:18px;bottom:18px;background:#0b1322;border:1px solid var(--border);border-radius:10px;padding:10px 14px;font-size:12.5px;opacity:0;transform:translateY(8px);transition:.2s;z-index:60;max-width:360px}
+  .toast.show{opacity:1;transform:none}
+  .muted{color:var(--muted)}
+  .footer{color:#475569;font-size:10.5px;text-align:center;margin:8px 0 2px}
+</style>
+</head>
+<body>
+  <div class="topbar">
+    <div class="brand">
+      <div class="logo">🎓</div>
+      <div>
+        <h1>Quiz Solver <span style="color:var(--accent)">v3</span> — Web Command Center</h1>
+        <p>Single-user local engine · optional token-locked Cloudflare view</p>
+      </div>
+    </div>
+    <div class="pills">
+      <span class="pill live" id="pillState"><span class="dot"></span><span id="stateText">IDLE</span></span>
+      <span class="pill info" id="pillEngine"><span class="dot"></span>ENGINE: —</span>
+      <span class="pill" id="pillTunnel" style="display:none"><span class="dot"></span>REMOTE TUNNEL</span>
+      <span class="pill" id="pillPlatform"><span class="dot"></span>PLATFORM: —</span>
+    </div>
+  </div>
+
+  <div class="layout">
+    <main>
+      <section class="card">
+        <h2>New Run <span class="tag">local / remote</span></h2>
+        <div class="form-grid">
+          <div class="field span-3">
+            <label for="engine">Engine</label>
+            <select id="engine">
+              <option value="dom">DOM (Playwright)</option>
+              <option value="os">OS Vision (Windows)</option>
+              <option value="demo">Demo (no browser)</option>
+            </select>
+          </div>
+          <div class="field span-3">
+            <label for="course">Course code</label>
+            <input id="course" placeholder="CSIT120" autocomplete="off">
+          </div>
+          <div class="field span-3">
+            <label for="modules">Modules</label>
+            <input id="modules" placeholder="2,3,4" value="1" autocomplete="off">
+          </div>
+          <div class="field span-3">
+            <label for="mode">Mode</label>
+            <select id="mode">
+              <option value="1">Sequential</option>
+              <option value="2">Selective</option>
+              <option value="3">Undone Catch-Up (OS)</option>
+            </select>
+          </div>
+          <div class="field span-12">
+            <div class="checks">
+              <label class="check"><input type="checkbox" id="assessment"> Include assessment</label>
+              <label class="check"><input type="checkbox" id="feedback" checked> Include feedback forms</label>
+              <label class="check"><input type="checkbox" id="nightMode"> Night mode</label>
+              <span class="muted" style="font-size:11.5px">Tip: run <code>python setup_login.py</code> once before the first real run.</span>
+            </div>
+          </div>
+        </div>
+        <div class="actions">
+          <button class="btn primary" id="btnStart">▶ Start run</button>
+          <button class="btn danger" id="btnStop">■ Stop</button>
+          <button class="btn ghost" id="btnPause" onclick="togglePause()">⏸ Pause</button>
+          <button class="btn ghost" id="btnSettings">⚙ Settings</button>
+          <button class="btn ghost" onclick="location.reload()">↻ Refresh</button>
+        </div>
+      </section>
+
+      <section class="card">
+        <h2>Live telemetry <span class="tag" id="elapsedTag">00:00</span></h2>
+        <div class="stats">
+          <div class="stat blue"><div class="k">Status</div><div class="v" id="vStatus">—</div></div>
+          <div class="stat"><div class="k">Course</div><div class="v" id="vCourse">—</div></div>
+          <div class="stat"><div class="k">Module</div><div class="v" id="vModule">—</div></div>
+          <div class="stat"><div class="k">Item</div><div class="v" id="vItem">—</div></div>
+          <div class="stat green"><div class="k">Passed</div><div class="v" id="vPassed">0</div></div>
+          <div class="stat red"><div class="k">Failed</div><div class="v" id="vFailed">0</div></div>
+          <div class="stat"><div class="k">Questions</div><div class="v" id="vQuestions">0</div></div>
+          <div class="stat amber"><div class="k">Errors</div><div class="v" id="vErrors">0</div></div>
+        </div>
+        <div class="bar"><i id="barProgress"></i></div>
+        <div class="kv" style="margin-top:12px">
+          <div class="k">Question</div><div class="v" id="vQuestion">—</div>
+          <div class="k">Answer</div><div class="v" id="vAnswer">—</div>
+          <div class="k">Confidence</div><div class="v" id="vConfidence">—</div>
+          <div class="k">Context</div><div class="v" id="vContext">0 chars</div>
+          <div class="k">CAPTCHA</div><div class="v" id="vCaptcha">—</div>
+          <div class="k">Last Gemini reply</div><div class="v" id="vReply" style="white-space:pre-wrap">—</div>
+        </div>
+      </section>
+
+      <section class="card">
+        <h2>
+          <span>Performance, Grade &amp; Job ETA</span>
+          <span>
+            <button id="btnChartCum" class="pill-btn active" onclick="setChartMode('cum')">Cumulative</button>
+            <button id="btnChartPer" class="pill-btn" onclick="setChartMode('per')">Per-Task (s)</button>
+          </span>
+        </h2>
+        <div class="prog-meta">
+          <span id="jobProgLabel">Whole Job Progress: 0% (0/0 modules)</span>
+          <span id="valJobConf" style="color:#86efac">Elapsed: 00:00</span>
+        </div>
+        <div class="bar" style="margin-top:0;margin-bottom:10px"><i id="jobProgBar"></i></div>
+        <div class="stats">
+          <div class="stat compact"><div class="k">Avg Quiz Solve</div><div class="v" id="valAvgQuiz">—</div></div>
+          <div class="stat compact"><div class="k">Avg Topic Time</div><div class="v" id="valAvgTopic">—</div></div>
+          <div class="stat compact"><div class="k">Avg Task Time</div><div class="v" id="valAvgTask">—</div></div>
+          <div class="stat compact"><div class="k">Module ETA</div><div class="v" id="valModEta">—</div></div>
+          <div class="stat compact"><div class="k">Whole Job ETA</div><div class="v" id="valJobEta">—</div></div>
+          <div class="stat compact"><div class="k">Est Total Job</div><div class="v" id="valJobTotal">—</div></div>
+          <div class="stat compact"><div class="k">Pass / Avg Grade</div><div class="v" id="valPassRate">—</div></div>
+          <div class="stat compact"><div class="k">Task Pace</div><div class="v" id="valPace">—</div></div>
+        </div>
+        <div class="chart-wrap">
+          <svg id="timeChartSvg" viewBox="0 0 560 190" role="img" aria-label="Time taken versus tasks done chart"></svg>
+        </div>
+      </section>
+
+      <section class="card">
+        <h2>Activity log <span class="tag" id="logCount">0 lines</span></h2>
+        <div class="log" id="log"><div class="empty">Waiting for activity…</div></div>
+      </section>
+
+      <section class="card">
+        <h2>Queue <span class="tag" id="queueCount">0 items</span></h2>
+        <div class="queue" id="queue"><div class="empty">No queue yet</div></div>
+      </section>
+    </main>
+
+    <aside>
+      <section class="card">
+        <h2>Live browser view <span class="tag" id="shotTag">no frame</span></h2>
+        <div class="shot">
+          <img id="shotImg" alt="" style="display:none">
+          <div class="empty" id="shotEmpty">Waiting for first capture…</div>
+          <div class="shot-badge" id="shotBadge">—</div>
+        </div>
+        <div class="actions" style="margin-top:10px">
+          <button class="btn ghost" onclick="refreshShot(true)">↻ Capture</button>
+          <a class="btn ghost" id="btnOpenPng" href="/api/latest-screenshot" target="_blank">Open latest PNG</a>
+        </div>
+      </section>
+
+      <section class="card">
+        <h2>Run history <span class="tag" id="historyCount">0</span></h2>
+        <div style="max-height:300px;overflow:auto">
+          <table>
+            <thead><tr><th>Quiz</th><th>Grade</th><th>Status</th><th>Attempts</th></tr></thead>
+            <tbody id="historyBody"><tr><td colspan="4" class="empty">No history yet</td></tr></tbody>
+          </table>
+        </div>
+      </section>
+
+      <section class="card">
+        <h2>Local files &amp; Log Tail <span class="tag" id="fileLogName">—</span></h2>
+        <div class="kv" style="margin-bottom:10px">
+          <div class="k">Memory</div><div class="v">memory/*.json</div>
+          <div class="k">Logs</div><div class="v">logs/activity.log</div>
+          <div class="k">Screenshots</div><div class="v">screenshots/*.png</div>
+          <div class="k">Settings</div><div class="v">config/settings.yaml</div>
+          <div class="k">Credentials</div><div class="v">config/credentials.yaml</div>
+        </div>
+        <div class="log" id="fileLogBox" style="height:150px"><div class="empty">No file log lines yet…</div></div>
+      </section>
+    </aside>
+  </div>
+
+  <div class="modal" id="settingsModal">
+    <div class="box">
+      <h3>Settings</h3>
+      <div class="settings-grid" id="settingsGrid"></div>
+      <div class="actions">
+        <button class="btn primary" onclick="saveSettings()">Save settings</button>
+        <button class="btn ghost" onclick="closeSettings()">Cancel</button>
+      </div>
+      <p class="muted" style="font-size:11px;margin-top:10px">Changes are written to config/settings.yaml and apply on the next run. Credentials are never shown here.</p>
+    </div>
+  </div>
+
+  <div class="toast" id="toast"></div>
+  <div class="footer">Quiz Solver v3 · 127.0.0.1 + token-guarded Cloudflare tunnel · DOM + OS vision</div>
+
+<script>
+const _urlToken = new URLSearchParams(window.location.search).get("token") || "";
+function apiHeaders(extra = {}) {
+  return _urlToken ? Object.assign({"X-Dash-Token": _urlToken}, extra) : extra;
+}
+function withToken(url) {
+  if (!_urlToken) return url;
+  return url + (url.includes("?") ? "&" : "?") + "token=" + encodeURIComponent(_urlToken);
+}
+
+let ws = null;
+let paused = false;
+let lastLogCount = 0;
+let lastShotKey = "";
+let loadingShotKey = "";
+let shotReqSeq = 0;
+let lastShotObjUrl = "";
+let pollBusy = false;
+let chartMode = "cum";
+let lastAnalytics = {};
+
+function fmtTime(sec){
+  sec = Math.max(0, Math.floor(sec || 0));
+  const h = Math.floor(sec/3600), m = Math.floor((sec%3600)/60), s = sec%60;
+  return (h? String(h).padStart(2,'0')+':' : '') + String(m).padStart(2,'0') + ':' + String(s).padStart(2,'0');
+}
+function fmtSec(sec, zeroAsDash = true) {
+  if (sec === null || sec === undefined || Number.isNaN(Number(sec))) return "—";
+  const v = Math.round(Number(sec));
+  if (v <= 0) return zeroAsDash ? "—" : "0s";
+  const h = Math.floor(v / 3600), m = Math.floor((v % 3600) / 60), s = v % 60;
+  if (h > 0) return `${h}h ${String(m).padStart(2,"0")}m`;
+  if (m > 0) return `${m}m ${String(s).padStart(2,"0")}s`;
+  return `${s}s`;
+}
+function toast(msg){
+  const el = document.getElementById('toast');
+  el.textContent = msg; el.classList.add('show');
+  clearTimeout(el._t); el._t = setTimeout(()=>el.classList.remove('show'), 3200);
+}
+function esc(s){
+  return String(s == null ? '' : s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+}
+function setChartMode(mode){
+  chartMode = mode === 'per' ? 'per' : 'cum';
+  document.getElementById('btnChartCum').classList.toggle('active', chartMode === 'cum');
+  document.getElementById('btnChartPer').classList.toggle('active', chartMode === 'per');
+  renderChart(lastAnalytics);
+}
+function svgEl(tag, attrs = {}, text = null){
+  const node = document.createElementNS("http://www.w3.org/2000/svg", tag);
+  for (const [k, v] of Object.entries(attrs)) node.setAttribute(k, String(v));
+  if (text !== null) node.textContent = text;
+  return node;
+}
+function renderChart(a){
+  const svg = document.getElementById('timeChartSvg');
+  if (!svg) return;
+  svg.textContent = '';
+  const W = 560, H = 190, PL = 52, PR = 18, PT = 14, PB = 24;
+  const PW = W - PL - PR, PH = H - PT - PB;
+  const tl = (a && Array.isArray(a.timeline)) ? a.timeline : [];
+  svg.appendChild(svgEl('rect', {x:PL, y:PT, width:PW, height:PH, fill:'rgba(15,23,42,0.45)', rx:4}));
+  if (!tl.length){
+    svg.appendChild(svgEl('text', {x:W/2, y:H/2, 'text-anchor':'middle', fill:'#94a3b8', 'font-size':12}, 'Waiting for first completed task...'));
+    return;
+  }
+  const pts = tl.map((p, idx) => ({x:idx+1, y:chartMode==='cum' ? Number(p.elapsed_s||0) : Number(p.duration_s||0)}));
+  const yMax = Math.max(10, ...pts.map(p => p.y)) * 1.15;
+  const xMin = chartMode === 'cum' ? 0 : 1, xMax = Math.max(2, pts.length);
+  const sx = xv => PL + ((xv - xMin) / Math.max(1, xMax - xMin)) * PW;
+  const sy = yv => PT + PH - (Math.min(yMax, Math.max(0, yv)) / yMax) * PH;
+  for (let i = 0; i <= 3; i++){
+    const yv = yMax * (i / 3), yp = sy(yv);
+    svg.appendChild(svgEl('line', {x1:PL, y1:yp, x2:W-PR, y2:yp, stroke:'rgba(148,163,184,0.18)', 'stroke-dasharray':'3,3'}));
+    svg.appendChild(svgEl('text', {x:PL-6, y:yp+4, 'text-anchor':'end', fill:'#94a3b8', 'font-size':10}, fmtSec(yv, false)));
+  }
+  const poly = pts.map(p => `${sx(p.x).toFixed(1)},${sy(p.y).toFixed(1)}`).join(' ');
+  svg.appendChild(svgEl('polyline', {fill:'none', stroke:'#38bdf8', 'stroke-width':2.2, points:poly}));
+  pts.forEach(p => svg.appendChild(svgEl('circle', {cx:sx(p.x).toFixed(1), cy:sy(p.y).toFixed(1), r:3.2, fill:'#22c55e'})));
+}
+
+function connect(){
+  const proto = location.protocol === 'https:' ? 'wss' : 'ws';
+  ws = new WebSocket(withToken(`${proto}://${location.host}/ws`));
+  ws.onmessage = ev => render(JSON.parse(ev.data));
+  ws.onclose = () => setTimeout(connect, 2000);
+  ws.onerror = () => { try{ws.close();}catch(e){} };
+}
+async function pollStateFallback(){
+  if ((ws && ws.readyState === 1) || pollBusy) return;
+  pollBusy = true;
+  try{
+    const r = await fetch(withToken('/api/state'), {cache:'no-store', headers: apiHeaders()});
+    if (r.ok) render(await r.json());
+  }catch(e){}
+  finally { pollBusy = false; }
+}
+
+function render(s){
+  const running = !!s.engine_running;
+  const state = (s.run_state || s.status || 'idle').toUpperCase();
+  const pill = document.getElementById('pillState');
+  pill.className = 'pill ' + (state === 'RUNNING' ? 'live' : state === 'FAILED' ? 'err' : s.paused ? 'warn' : state === 'COMPLETED' ? 'live' : 'info');
+  document.getElementById('stateText').textContent = state + (s.paused ? ' · PAUSED' : '');
+  document.getElementById('pillPlatform').innerHTML = '<span class="dot"></span>PLATFORM: ' + esc(s.platform || navigator.platform);
+  document.getElementById('pillEngine').innerHTML = '<span class="dot"></span>ENGINE: ' + (running ? 'ACTIVE' : 'IDLE');
+  const pt = document.getElementById('pillTunnel');
+  if (s.tunnel_url) { pt.style.display = 'inline-flex'; pt.className = 'pill live'; } else { pt.style.display = 'none'; }
+
+  document.getElementById('vStatus').textContent = s.status || '—';
+  document.getElementById('vCourse').textContent = s.course_code || '—';
+  document.getElementById('vModule').textContent = s.module_name || '—';
+  document.getElementById('vItem').textContent = s.current_quiz || '—';
+  document.getElementById('vPassed').textContent = s.quizzes_passed ?? 0;
+  document.getElementById('vFailed').textContent = s.quizzes_failed ?? 0;
+  document.getElementById('vQuestions').textContent = s.questions_answered ?? 0;
+  document.getElementById('vErrors').textContent = s.errors ?? 0;
+  document.getElementById('vQuestion').textContent = s.current_question || '—';
+  document.getElementById('vAnswer').textContent = s.current_answer || '—';
+  document.getElementById('vConfidence').textContent = s.confidence ? Math.round(s.confidence*100)+'%' : '—';
+  document.getElementById('vContext').textContent = (s.context_chars || 0).toLocaleString() + ' chars';
+  document.getElementById('vCaptcha').textContent = s.captcha_status || '—';
+  document.getElementById('vReply').textContent = s.last_gemini_reply || '—';
+  document.getElementById('elapsedTag').textContent = fmtTime(s.elapsed_seconds);
+
+  const p = String(s.quiz_progress || '0/0').split('/');
+  const pct = p.length === 2 && +p[1] ? Math.min(100, Math.round((+p[0]/+p[1])*100)) : 0;
+  document.getElementById('barProgress').style.width = pct + '%';
+
+  const a = s.analytics || {};
+  lastAnalytics = a;
+  document.getElementById('valAvgQuiz').textContent = fmtSec(a.avg_quiz_sec);
+  document.getElementById('valAvgTopic').textContent = fmtSec(a.avg_topic_sec);
+  document.getElementById('valAvgTask').textContent = fmtSec(a.avg_task_sec);
+  document.getElementById('valModEta').textContent = fmtSec(a.module_eta_sec);
+  document.getElementById('valJobEta').textContent = fmtSec(a.job_eta_sec);
+  document.getElementById('valJobTotal').textContent = fmtSec(a.est_total_job_sec);
+  document.getElementById('valPassRate').textContent = (a.avg_grade_pct != null) ? `${a.avg_grade_pct}% avg` : `${a.pass_rate_pct ?? 0}% pass`;
+  document.getElementById('valPace').textContent = a.tasks_per_hour ? `${a.tasks_per_hour}/hr` : '—';
+  document.getElementById('jobProgLabel').textContent = `Whole Job Progress: ${a.job_progress_pct ?? 0}% (${a.completed_modules ?? 0}/${a.planned_modules ?? 0} modules)`;
+  document.getElementById('jobProgBar').style.width = `${a.job_progress_pct ?? 0}%`;
+  document.getElementById('valJobConf').textContent = `Elapsed: ${s.uptime || fmtTime(s.elapsed_seconds)}`;
+  renderChart(a);
+
+  const logs = s.logs || [];
+  if (logs.length !== lastLogCount) {
+    lastLogCount = logs.length;
+    const box = document.getElementById('log');
+    if (!logs.length) box.innerHTML = '<div class="empty">Waiting for activity…</div>';
+    else {
+      box.innerHTML = logs.map(line => {
+        let cls = '';
+        if (/✓|success|passed|completed/i.test(line)) cls = 'ok';
+        if (/⚠|warning|retry/i.test(line)) cls = 'warn';
+        if (/✗|error|failed|critical/i.test(line)) cls = 'err';
+        const m = line.match(/^(\d{2}:\d{2}:\d{2})\s+(.*)$/);
+        return m ? `<div class="line ${cls}"><span class="t">${m[1]}</span>${esc(m[2])}</div>` : `<div class="line ${cls}">${esc(line)}</div>`;
+      }).join('');
+      box.scrollTop = box.scrollHeight;
+    }
+    document.getElementById('logCount').textContent = logs.length + ' lines';
+  }
+
+  document.getElementById('fileLogName').textContent = s.file_log_name || '—';
+  const flt = s.file_log_tail || [];
+  if (flt.length) {
+    document.getElementById('fileLogBox').innerHTML = flt.map(l => `<div class="line">${esc(l)}</div>`).join('');
+  }
+
+  const q = s.queue || [];
+  document.getElementById('queueCount').textContent = q.length + ' items';
+  const qbox = document.getElementById('queue');
+  if (!q.length) qbox.innerHTML = '<div class="empty">No queue yet</div>';
+  else qbox.innerHTML = q.map(it => `<div class="qitem ${esc(it.state)}"><span class="n">#${it.index}</span><span>${esc(it.item_type)} ${esc(it.quiz_number)} · ${esc(it.text)}</span><span class="badge">${esc(it.state)}</span></div>`).join('');
+
+  document.getElementById('btnStart').disabled = running;
+  document.getElementById('btnStop').disabled = !running;
+  const pauseBtn = document.getElementById('btnPause');
+  pauseBtn.disabled = false;
+  pauseBtn.textContent = s.paused ? '▶ Resume' : '⏸ Pause';
+  pauseBtn.classList.toggle('paused', !!s.paused);
+  paused = !!s.paused;
+
+  const shot = s.latest_screenshot || {};
+  const shotKey = `${s.live_frame_seq || shot.seq || 0}:${shot.mtime || ''}:${shot.name || ''}`;
+  if ((s.live_frame_seq || shot.name) && shotKey !== lastShotKey && shotKey !== loadingShotKey) {
+    refreshShot(false, shotKey, shot.name || 'live frame');
+  }
+}
+
+async function refreshShot(manual = false, nextKey = '', label = ''){
+  const key = nextKey || `manual:${Date.now()}`;
+  loadingShotKey = key;
+  const reqId = ++shotReqSeq;
+  try{
+    const url = withToken(`/api/latest-screenshot?r=${reqId}`);
+    const r = await fetch(url, {cache:'no-store', headers: apiHeaders()});
+    if (!r.ok) throw new Error(r.statusText);
+    const blob = await r.blob();
+    if (reqId !== shotReqSeq) return;
+    const objUrl = URL.createObjectURL(blob);
+    const pre = new Image();
+    pre.onload = () => {
+      if (reqId !== shotReqSeq) { URL.revokeObjectURL(objUrl); return; }
+      lastShotKey = key;
+      loadingShotKey = "";
+      const img = document.getElementById('shotImg');
+      const prevObj = lastShotObjUrl;
+      lastShotObjUrl = objUrl;
+      img.src = objUrl; img.style.display = 'block';
+      document.getElementById('shotEmpty').style.display = 'none';
+      document.getElementById('shotTag').textContent = label || 'live frame';
+      document.getElementById('shotBadge').textContent = new Date().toLocaleTimeString();
+      if (prevObj) setTimeout(() => URL.revokeObjectURL(prevObj), 250);
+    };
+    pre.onerror = () => {
+      URL.revokeObjectURL(objUrl);
+      if (reqId === shotReqSeq) loadingShotKey = "";
+    };
+    pre.src = objUrl;
+  }catch(e){
+    if (reqId === shotReqSeq) loadingShotKey = "";
+  }
+}
+
+async function startRun(){
+  const modeVal = parseInt(document.getElementById('mode').value, 10);
+  const payload = {
+    engine: document.getElementById('engine').value,
+    course_code: document.getElementById('course').value.trim(),
+    modules: document.getElementById('modules').value.trim(),
+    mode: modeVal,
+    include_assessment: document.getElementById('assessment').checked,
+    include_feedback: document.getElementById('feedback').checked,
+    night_mode: document.getElementById('nightMode').checked || modeVal === 3,
+  };
+  const btn = document.getElementById('btnStart');
+  btn.disabled = true; btn.textContent = 'Starting…';
+  try{
+    const r = await fetch(withToken('/api/run'), {
+      method:'POST', headers: apiHeaders({'Content-Type':'application/json'}), body:JSON.stringify(payload)
+    });
+    const data = await r.json();
+    if (!r.ok) throw new Error(data.detail || 'Start failed');
+    toast('Run started: ' + data.engine.toUpperCase() + ' · ' + (data.course || 'ALL'));
+  }catch(e){ toast('Could not start: ' + e.message); }
+  finally{ btn.disabled = false; btn.textContent = '▶ Start run'; }
+}
+async function stopRun(){
+  if (!confirm('Stop the current run? The engine will finish its current action.')) return;
+  await fetch(withToken('/api/stop'), {method:'POST', headers: apiHeaders()});
+  toast('Stop requested');
+}
+async function togglePause(){
+  const r = await fetch(withToken('/api/pause'), {
+    method:'POST', headers: apiHeaders({'Content-Type':'application/json'}), body:JSON.stringify({paused: !paused})
+  });
+  if (r.ok) {
+    const d = await r.json();
+    paused = !!d.paused;
+    toast(paused ? 'Automation paused' : 'Automation resumed');
+  }
+}
+
+async function loadHistory(){
+  try{
+    const r = await fetch(withToken('/api/history'), {headers: apiHeaders()});
+    if (!r.ok) return;
+    const data = await r.json();
+    const rows = data.history || [];
+    document.getElementById('historyCount').textContent = rows.length;
+    const body = document.getElementById('historyBody');
+    if (!rows.length){ body.innerHTML = '<tr><td colspan="4" class="empty">No history yet</td></tr>'; return; }
+    body.innerHTML = rows.slice(0,40).map(h => `<tr>
+      <td>${esc(h.quiz)}</td><td>${esc(h.grade ?? '—')}</td>
+      <td class="${h.passed ? 'pass' : 'fail'}">${h.passed ? 'PASS' : 'FAIL'}</td>
+      <td>${esc(h.attempts ?? 0)}</td></tr>`).join('');
+  }catch(e){}
+}
+
+const SETTING_FIELDS = [
+  ['quiz.min_pass_grade','Min pass grade (%)','number'],['quiz.max_reattempts','Max re-attempts','number'],
+  ['quiz.delay_before_answer','Delay before answer (s)','number'],['quiz.delay_after_answer','Delay after answer (s)','number'],
+  ['quiz.delay_before_finish','Delay before finish (s)','number'],['gemini.max_wait_seconds','Gemini wait (s)','number'],
+  ['gemini.new_chat_every','New chat every N questions','number'],['matching.min_confidence','Min confidence (0-1)','number'],
+  ['matching.fuzzy_threshold','Fuzzy threshold (0-100)','number'],['browser.headless','Headless browser','bool'],
+  ['browser.executable_path','Browser executable (optional)','text'],['captcha.sound_alert','CAPTCHA sound','bool'],
+  ['logging.level','Log level','text'],['dashboard.max_log_lines','Dashboard log lines','number'],
+];
+let settingsCache = {};
+async function openSettings(){
+  try{
+    const r = await fetch(withToken('/api/settings'), {headers: apiHeaders()}); const data = await r.json();
+    settingsCache = data.settings || {};
+    const grid = document.getElementById('settingsGrid');
+    grid.innerHTML = SETTING_FIELDS.map(([key,label,type]) => {
+      const val = settingsCache[key];
+      if (type === 'bool') return `<div class="field span-6"><label>${label}</label><select data-key="${key}"><option value="true" ${val?'selected':''}>On</option><option value="false" ${!val?'selected':''}>Off</option></select></div>`;
+      return `<div class="field span-6"><label>${label}</label><input data-key="${key}" type="${type==='number'?'number':'text'}" value="${esc(val ?? '')}"></div>`;
+    }).join('');
+    document.getElementById('settingsModal').classList.add('show');
+  }catch(e){ toast('Could not load settings'); }
+}
+async function saveSettings(){
+  const out = {};
+  document.querySelectorAll('#settingsGrid [data-key]').forEach(el => out[el.dataset.key] = el.value);
+  try{
+    const r = await fetch(withToken('/api/settings'), {
+      method:'POST', headers: apiHeaders({'Content-Type':'application/json'}), body:JSON.stringify({settings:out})
+    });
+    const data = await r.json();
+    if (!r.ok) throw new Error(data.detail || 'Save failed');
+    toast('Settings saved — they apply on the next run');
+    closeSettings();
+  }catch(e){ toast('Could not save: ' + e.message); }
+}
+function closeSettings(){ document.getElementById('settingsModal').classList.remove('show'); }
+
+document.getElementById('btnOpenPng').href = withToken('/api/latest-screenshot');
+document.getElementById('mode').addEventListener('change', (e) => {
+  if (e.target.value === '3') {
+    document.getElementById('engine').value = 'os';
+    document.getElementById('nightMode').checked = true;
+  }
+});
+document.getElementById('btnStart').onclick = startRun;
+document.getElementById('btnStop').onclick = stopRun;
+document.getElementById('btnSettings').onclick = openSettings;
+document.getElementById('settingsModal').addEventListener('click', e => { if (e.target.id === 'settingsModal') closeSettings(); });
+
+connect();
+loadHistory();
+pollStateFallback();
+setInterval(pollStateFallback, 1500);
+setInterval(loadHistory, 15000);
+</script>
+</body>
+</html>

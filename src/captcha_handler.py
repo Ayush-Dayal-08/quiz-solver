@@ -15,7 +15,7 @@ from typing import Optional
 
 from playwright.async_api import Page
 
-from src.utils import Config, play_alert_sound, is_element_visible, get_page_text
+from src.utils import Config, play_alert_sound, get_page_text
 
 logger = logging.getLogger("quiz_solver")
 

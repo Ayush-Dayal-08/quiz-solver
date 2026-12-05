@@ -815,13 +815,16 @@ class TestWebDashboard(unittest.TestCase):
         self.assertEqual(len(solver.last_selections), 2)
         self.assertIn("Yes", solver.last_selections[0]["selected"])
 
-        # Fallback guesses when Gemini returns empty must NEVER be written to answer_cache
+        # Fallback guesses when Gemini returns empty must NEVER click blind Option A or write to answer_cache (O-09)
         cached_calls.clear()
+        clicks.clear()
         solver.gemini.ask_with_screenshot = lambda *args, **kwargs: asyncio.sleep(0, result="")
         with patch("src_os.os_quiz.question_jitter_delay", side_effect=no_delay), \
              patch("src_os.os_quiz.click_at", side_effect=rec_click), \
              patch("src_os.os_quiz.asyncio.sleep", side_effect=no_delay):
-            asyncio.run(solver._solve_visible_batch([q1], "shot.png", True, False, ""))
+            solved_empty = asyncio.run(solver._solve_visible_batch([q1], "shot.png", True, False, ""))
+        self.assertEqual(solved_empty, set())
+        self.assertEqual(clicks, [])
         self.assertEqual(cached_calls, [])
 
     def test_orchestrator_retry_sends_prior_wrong_selections_and_disables_cache(self):
@@ -2713,10 +2716,10 @@ class NightModeTests(unittest.TestCase):
     def test_web_dashboard_analytics_timeline_averages_eta_and_svg_chart(self):
         import json
         import urllib.request
-        from src_os.web_dashboard import WebMirrorDashboard
+        from web.bridge import DashboardBridge as WebMirrorDashboard
 
         now = [1000.0]
-        with patch("src_os.web_dashboard.time.time", side_effect=lambda: now[0]):
+        with patch("web.bridge.time.time", side_effect=lambda: now[0]):
             dash = WebMirrorDashboard(port=0, enable_terminal=False)
             dash.set_job_plan(total_modules=4, completed_modules=1)
             dash.set_module("CSIT120 • Module 2")
@@ -3105,8 +3108,8 @@ class NightModeTests(unittest.TestCase):
                 "2026-12-05T05:00:02Z INF +----------------------------------------------------------------+\n"
             )
             with (
-                patch("src_os.web_dashboard._find_cloudflared_exe", return_value=r"C:\Program Files (x86)\cloudflared\cloudflared.exe"),
-                patch("src_os.web_dashboard.subprocess.Popen", return_value=fake_proc),
+                patch("web.tunnel._find_cloudflared_exe", return_value=r"C:\Program Files (x86)\cloudflared\cloudflared.exe"),
+                patch("web.tunnel.subprocess.Popen", return_value=fake_proc),
             ):
                 tunnel_url = dash.start_tunnel(timeout=3.0)
 
@@ -3167,9 +3170,9 @@ class NightModeTests(unittest.TestCase):
                     raise AssertionError(f"Unexpected URL: {req_url}")
 
                 with (
-                    patch("src_os.web_dashboard._load_telegram_config", return_value=("123456:TESTTOKEN", None)),
-                    patch("src_os.web_dashboard._telegram_chat_cache_path", return_value=chat_cache),
-                    patch("src_os.web_dashboard.urllib.request.urlopen", side_effect=fake_urlopen),
+                    patch("web.tunnel._load_telegram_config", return_value=("123456:TESTTOKEN", None)),
+                    patch("web.tunnel._telegram_chat_cache_path", return_value=chat_cache),
+                    patch("web.tunnel.urllib.request.urlopen", side_effect=fake_urlopen),
                 ):
                     ok = dash.notify_telegram_start(
                         tunnel_url=tunnel_url,
@@ -3279,7 +3282,7 @@ class NightModeTests(unittest.TestCase):
             black_frame = Image.new("RGB", (1400, 900), (0, 0, 0))
             frame_c = Image.new("RGB", (1400, 900), (40, 200, 70))
 
-            with patch("src_os.web_dashboard.SCREENSHOTS_DIR", tmp_shots), \
+            with patch("web.bridge.SCREENSHOTS_DIR", tmp_shots), \
                  patch("src_os.os_browser.SCREENSHOTS_DIR", tmp_shots):
                 # 1. Verify HTML uses double-buffered Image preload + retry reset on error + seq key
                 with urllib.request.urlopen(f"{url}/", timeout=5) as resp:
@@ -3647,6 +3650,135 @@ class NightModeTests(unittest.TestCase):
             self.assertEqual(len(run_calls), 2)
             self.assertEqual(run_calls[0], (2, 1, [("topic", "2.1.2"), ("quiz", "2.1.2")]))
             self.assertEqual(run_calls[1], (3, 1, [("quiz", "3.1")]))
+
+
+class TestV3MergedFixes(unittest.TestCase):
+    def test_v3_merged_fixes_config_settings_watchdog_memory_and_dom_guards(self):
+        import tempfile
+        import threading
+        from run_os import apply_night_config_overrides
+        from src.memory_manager import MemoryManager
+        from src.orchestrator import Orchestrator
+        from src.quiz_scraper import QuizScraper
+        from src.utils import Config, QuizOption, is_in_range, parse_quiz_number
+
+        # O-01: night overrides write cleanly onto Config._settings
+        cfg = Config()
+        apply_night_config_overrides(cfg)
+        self.assertTrue(cfg.get("night.enabled"))
+        self.assertIs(cfg.get("captcha.sound_alert"), False)
+        self.assertGreaterEqual(cfg.get("gemini.max_wait_seconds"), 120)
+        self.assertGreaterEqual(cfg.get("quiz.max_reattempts"), 4)
+
+        # L-01: strict quiz number parsing & tuple-padded range checks
+        self.assertIsNone(parse_quiz_number("Quiz 1.1.B"))
+        self.assertIsNone(parse_quiz_number("Section 1.1.1.2"))
+        self.assertEqual(parse_quiz_number("Assessment 2.1.3"), "2.1.3")
+        self.assertTrue(is_in_range("1.1.4", "1.1", "1.1"))
+        self.assertFalse(is_in_range("1.2.1", "1.1", "1.1"))
+
+        # L-21: atomic _save_json writes final file with no leftover .tmp
+        with tempfile.TemporaryDirectory() as tmpdir:
+            tmp_path = Path(tmpdir)
+            mem = MemoryManager.__new__(MemoryManager)
+            mem._files = {"site_map": tmp_path / "site_map.json"}
+            mem._save_json("site_map", {"k": "v"})
+            self.assertTrue((tmp_path / "site_map.json").exists())
+            self.assertFalse((tmp_path / "site_map.json.tmp").exists())
+            self.assertEqual(
+                json.loads((tmp_path / "site_map.json").read_text(encoding="utf-8")),
+                {"k": "v"},
+            )
+
+        # O-08: WinOcrWorker._read_line_with_timeout kills hung PowerShell worker
+        worker = WinOcrWorker()
+        release = threading.Event()
+        fake_proc = MagicMock()
+        fake_proc.poll.return_value = None
+        fake_proc.stdout.readline = lambda: (release.wait(2.0), "")[1]
+        worker._proc = fake_proc
+        try:
+            with self.assertRaises(TimeoutError):
+                worker._read_line_with_timeout(timeout=0.05)
+            self.assertTrue(fake_proc.kill.called or worker._proc is None)
+        finally:
+            release.set()
+            worker._proc = None
+
+        # O-03: wait_if_captcha respects should_stop immediately without OCR capture
+        ctrl = OSMoodleController.__new__(OSMoodleController)
+        ctrl.config = cfg
+        ctrl.browser = MagicMock()
+        ctrl.browser.capture_and_ocr = AsyncMock()
+        ctrl.dashboard = None
+        res = asyncio.run(ctrl.wait_if_captcha(should_stop=lambda: True))
+        self.assertFalse(res)
+        self.assertEqual(ctrl.browser.capture_and_ocr.await_count, 0)
+
+        ctrl.browser.get_quiz_content_rect = MagicMock()
+        with patch.object(cfg, "get", return_value=False):
+            res_login = asyncio.run(ctrl._wait_for_login_captcha_and_submit(should_stop=lambda: True))
+        self.assertFalse(res_login)
+        self.assertEqual(ctrl.browser.get_quiz_content_rect.call_count, 0)
+
+        # L-03 & L-04: out-of-bounds container refuses guess; Strategy 0 uses _input_element
+        scraper = QuizScraper(cfg)
+        page = MagicMock()
+        page.query_selector_all = AsyncMock(return_value=[AsyncMock()])
+        page.evaluate = AsyncMock()
+        self.assertIsNone(asyncio.run(scraper._get_question_container(page, 2)))
+
+        inp = AsyncMock()
+        inp.is_checked = AsyncMock(return_value=True)
+        opt = QuizOption(index=0, letter="A", text="Yes", element=MagicMock())
+        opt._input_element = inp
+        self.assertTrue(asyncio.run(scraper.select_option(page, opt, question_number=1)))
+        self.assertEqual(page.evaluate.await_count, 1)
+        self.assertEqual(inp.is_checked.await_count, 1)
+
+        # L-06: _solve_all_pages returns False when no questions are scraped
+        orch = Orchestrator.__new__(Orchestrator)
+        orch._running = True
+        orch.config = cfg
+        orch.dashboard = MagicMock()
+        orch.activity = MagicMock()
+        orch.browser = MagicMock()
+        orch.captcha = MagicMock()
+        orch.captcha.wait_if_paused = AsyncMock()
+        orch.captcha.check_for_captcha = AsyncMock(return_value=False)
+        orch._ensure_quiz_logged_in = AsyncMock()
+        orch.submitter = MagicMock()
+        orch.scraper = MagicMock()
+        orch.scraper.scrape_all_questions = AsyncMock(return_value=[])
+        orch.scraper.has_next_page = AsyncMock(return_value=False)
+        orch.scraper.click_next_page = AsyncMock(return_value=False)
+        empty_page = MagicMock()
+        empty_page.screenshot = AsyncMock()
+        empty_page.wait_for_timeout = AsyncMock()
+        orch.browser.get_quiz_page = AsyncMock(return_value=empty_page)
+        self.assertFalse(asyncio.run(orch._solve_all_pages(empty_page)))
+
+        # O-07: _safe_client_rect raises RuntimeError on invalid window rectangle (never returns 1280x720)
+        from src_os.os_browser import OSBrowserManager
+        obm = OSBrowserManager.__new__(OSBrowserManager)
+        obm.quiz_hwnd = 999
+        with patch("src_os.os_browser.user32.IsIconic", return_value=0), \
+             patch("src_os.os_browser.focus_and_maximize"), \
+             patch("src_os.os_browser.get_client_screen_rect", return_value=(-32000, -32000, -31000, -31000)), \
+             patch("src_os.os_browser.time.sleep"):
+            with self.assertRaises(RuntimeError):
+                obm._safe_client_rect()
+
+        # O-10: _load_credentials logs invalid YAML instead of swallowing silently
+        with tempfile.TemporaryDirectory() as tmpcred:
+            cred_root = Path(tmpcred)
+            (cred_root / "config").mkdir(parents=True, exist_ok=True)
+            (cred_root / "config" / "credentials.yaml").write_text(": bad: [yaml", encoding="utf-8")
+            with patch("src_os.os_moodle.PERSISTENT_DIR", cred_root), \
+                 self.assertLogs("quiz_solver", level="ERROR") as log_cm:
+                loaded = OSMoodleController._load_credentials()
+            self.assertEqual(loaded, {})
+            self.assertTrue(any("credentials" in line.lower() for line in log_cm.output))
 
 
 if __name__ == "__main__":

@@ -10,9 +10,9 @@ import re
 import logging
 from typing import Optional
 
-from rapidfuzz import fuzz, process
+from rapidfuzz import fuzz
 
-from src.utils import Config, QuizOption, MatchResult
+from src.utils import Config, MatchResult
 
 logger = logging.getLogger("quiz_solver")
 

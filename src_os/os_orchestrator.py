@@ -9,6 +9,7 @@ import inspect
 import logging
 import time
 from typing import Dict, List, Optional
+from urllib.parse import urlencode
 
 from rich import box
 from rich.console import Console
@@ -21,7 +22,7 @@ from src.auto_login import AutoLogin
 from src.dashboard import Dashboard
 from src.memory_manager import MemoryManager
 from src.orchestrator import Orchestrator
-from src.utils import Config, LOGS_DIR, human_delay, play_alert_sound
+from src.utils import Config, LOGS_DIR, call_with_optional_kwargs, human_delay, play_alert_sound
 from src_os.gemini_vision import GeminiVisionHelper
 from src_os.os_browser import OSBrowserManager
 from src_os.os_moodle import OSMoodleController
@@ -68,6 +69,18 @@ class OSOrchestrator:
             res = fn()
             if inspect.isawaitable(res):
                 await res
+
+    async def _wait_if_captcha(self):
+        fn = getattr(self.moodle, "wait_if_captcha", None)
+        if not callable(fn):
+            return
+        try:
+            if "should_stop" in inspect.signature(fn).parameters:
+                await fn(should_stop=lambda: not self._running)
+                return
+        except Exception:
+            pass
+        await fn()
 
     async def _sleep_pausable(self, seconds: float):
         remaining = max(0.0, float(seconds or 0.0))
@@ -122,15 +135,18 @@ class OSOrchestrator:
 
         if await self.auto_login.is_login_page(gemini_page, "gemini"):
             self.dashboard.log_info("Signing in to Gemini...")
-            google_login_url = (
-                "https://accounts.google.com/v3/signin/identifier"
-                "?continue=https://gemini.google.com/signin"
-                "?continue%3Dhttps://gemini.google.com/app"
-                "&followup=https://gemini.google.com/signin"
-                "?continue%3Dhttps://gemini.google.com/app"
-                "&passive=1209600"
-                "&flowName=GlifWebSignIn&flowEntry=ServiceLogin"
+            inner_continue = urlencode({"continue": "https://gemini.google.com/app"})
+            gemini_signin = f"https://gemini.google.com/signin?{inner_continue}"
+            outer_query = urlencode(
+                {
+                    "continue": gemini_signin,
+                    "followup": gemini_signin,
+                    "passive": "1209600",
+                    "flowName": "GlifWebSignIn",
+                    "flowEntry": "ServiceLogin",
+                }
             )
+            google_login_url = f"https://accounts.google.com/v3/signin/identifier?{outer_query}"
             await gemini_page.goto(google_login_url, wait_until="domcontentloaded", timeout=15000)
             await human_delay(2.0, 0.5)
             ok = await self.auto_login.perform_login(gemini_page, "gemini")
@@ -142,9 +158,12 @@ class OSOrchestrator:
 
             # If 2FA / Google CAPTCHA is still open, bring Gemini to front and wait automatically
             while (
-                await self.auto_login.is_login_page(gemini_page, "gemini")
-                or "gemini.google.com" not in gemini_page.url
-                or not await self.gemini.is_gemini_ready(gemini_page)
+                self._running
+                and (
+                    await self.auto_login.is_login_page(gemini_page, "gemini")
+                    or "gemini.google.com" not in gemini_page.url
+                    or not await self.gemini.is_gemini_ready(gemini_page)
+                )
             ):
                 if self.dashboard.status != "GEMINI 2FA/CAPTCHA":
                     self.dashboard.set_status("GEMINI 2FA/CAPTCHA", "🛡️")
@@ -157,7 +176,8 @@ class OSOrchestrator:
                     except Exception:
                         pass
                     if self.config.get("captcha.sound_alert", True):
-                        play_alert_sound(
+                        await asyncio.to_thread(
+                            play_alert_sound,
                             self.config.get("captcha.alert_frequency", 1000),
                             self.config.get("captcha.alert_duration", 500),
                         )
@@ -220,31 +240,17 @@ class OSOrchestrator:
                     seen_keys.add(q_key)
                     ordered.append(q)
         else:
-            quiz_by_num = {}
-            for q in quizzes:
-                qn = q.get("quiz_number")
-                if qn and qn not in quiz_by_num:
-                    quiz_by_num[qn] = q
-
-            used_quiz_nums = set()
-            for t in topics:
-                t_num = t.get("quiz_number")
-                t_key = ("topic", t_num or t.get("text", ""))
-                if t_key not in seen_keys:
-                    seen_keys.add(t_key)
-                    ordered.append(t)
-                if t_num and t_num in quiz_by_num and t_num not in used_quiz_nums:
-                    ordered.append(quiz_by_num[t_num])
-                    used_quiz_nums.add(t_num)
-
-            for q in quizzes:
-                qn = q.get("quiz_number")
-                if qn not in used_quiz_nums:
-                    q_key = ("quiz", qn or q.get("text", ""))
-                    if q_key not in seen_keys:
-                        seen_keys.add(q_key)
-                        used_quiz_nums.add(qn)
-                        ordered.append(q)
+            combined = []
+            for idx, it in enumerate(topics + quizzes):
+                itype = it.get("item_type", "")
+                key = (itype, it.get("quiz_number") or it.get("text", ""))
+                if key in seen_keys:
+                    continue
+                seen_keys.add(key)
+                type_rank = 0 if itype == "topic" else 1
+                combined.append((sort_key(it), type_rank, idx, it))
+            combined.sort(key=lambda row: (row[0], row[1], row[2]))
+            ordered.extend(row[3] for row in combined)
 
         if include_feedbacks:
             ordered.extend(feedbacks)
@@ -865,6 +871,9 @@ class OSOrchestrator:
             )
         console.print(f"\n[bold bright_cyan]Module {mod_num}[/]")
         console.print(table)
+        if getattr(self.dashboard, "non_interactive", False):
+            self.dashboard.log_info("Non-interactive run: selecting all module items")
+            return list(items)
         sel = Prompt.ask(
             "[bold cyan]Select items[/] [dim](e.g. 1,3,5-8 or 'all')[/]",
             default="all",
@@ -909,7 +918,7 @@ class OSOrchestrator:
                     ttxt = t_item.get("text", "Topic")
                     self.dashboard.set_quiz(f"📖 {qnum} {ttxt[:28]}", (q_idx or 0) + 1, total)
 
-            await self.moodle.wait_if_captcha()
+            await self._wait_if_captcha()
             topic_results = await self.moodle.open_topics_multi_tab(
                 topic_items,
                 mod_num,
@@ -983,7 +992,7 @@ class OSOrchestrator:
                     tab_sessions, mod_num, prior_wrong_map, idx_by_id, total
                 )
 
-            await self.moodle.wait_if_captcha()
+            await self._wait_if_captcha()
             quiz_results = await self.moodle.open_quizzes_multi_tab(
                 quiz_items,
                 mod_num,
@@ -1017,7 +1026,7 @@ class OSOrchestrator:
                 continue
 
             self._dash_call("mark_queue_item", idx - 1, "current")
-            await self.moodle.wait_if_captcha()
+            await self._wait_if_captcha()
 
             qnum = item.get("quiz_number") or "?"
             text = item.get("text", "Unknown")
@@ -1109,7 +1118,11 @@ class OSOrchestrator:
 
         marks = grade_info.get("marks") or "N/A"
         passed = grade >= min_grade
-        self.memory.save_quiz_result(mod_num, quiz_num, grade, marks, attempt_num)
+        call_with_optional_kwargs(
+            self.memory.save_quiz_result,
+            mod_num, quiz_num, grade, marks, attempt_num,
+            pass_threshold=min_grade,
+        )
         self.dashboard.quiz_completed(passed=passed)
 
         if passed:
@@ -1364,7 +1377,13 @@ class OSOrchestrator:
         await self.dashboard.stop()
         console.print(f"\n[bold yellow]🎯 ASSESSMENT — Module {mod_num}[/]")
         console.print(f"  Content accumulated: [cyan]{len(self._accumulated_content):,}[/] chars")
-        choice = Prompt.ask("[bold bright_yellow]Assessment[/]", choices=["proceed", "skip"], default="proceed")
+        if hasattr(self.dashboard, "request_assessment_permission"):
+            choice = await self.dashboard.request_assessment_permission()
+        elif getattr(self.dashboard, "non_interactive", False):
+            self.dashboard.log_info("Non-interactive run: auto-proceeding with assessment")
+            choice = "proceed"
+        else:
+            choice = Prompt.ask("[bold bright_yellow]Assessment[/]", choices=["proceed", "skip"], default="proceed")
         await self.dashboard.start()
         if choice.lower() == "skip":
             self.dashboard.log_info("Assessment skipped by user")
