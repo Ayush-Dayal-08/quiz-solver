@@ -303,7 +303,7 @@ class Orchestrator:
             quiz_page = await self.browser.get_quiz_page()
             await self._ensure_quiz_logged_in(quiz_page)
 
-            site_map = await self.explorer.explore(
+            await self.explorer.explore(
                 quiz_page,
                 target_modules=target_modules,
             )
@@ -401,7 +401,7 @@ class Orchestrator:
                         self.activity.log_info("TOPIC", f"{progress} Visiting topic {item_num}: {item_text[:50]}")
 
                         # Scrape content and accumulate
-                        content_text = await self._scrape_and_accumulate(
+                        await self._scrape_and_accumulate(
                             quiz_page, item_num, item_text, module_num
                         )
 
@@ -503,6 +503,7 @@ class Orchestrator:
         self,
         course_code: str,
         target_modules: list,
+        include_assessment: bool = True,
     ):
         """
         Mode 2: Explore module, display items, let user select.
@@ -524,7 +525,7 @@ class Orchestrator:
             quiz_page = await self.browser.get_quiz_page()
             await self._ensure_quiz_logged_in(quiz_page)
 
-            site_map = await self.explorer.explore(
+            await self.explorer.explore(
                 quiz_page,
                 target_modules=target_modules,
             )
@@ -544,54 +545,65 @@ class Orchestrator:
                 items = module_data.get("items", [])
                 module_name = module_data.get("module_name", f"Module {module_num}")
 
-                # Display items for user selection
-                console.print()
-                console.print(f"[bold bright_cyan]Module {module_num}: {module_name}[/]")
-                console.print()
-
-                type_emojis = {
-                    "topic": "📖", "quiz": "📝",
-                    "assessment": "🎯", "feedback": "📋",
-                }
-                type_colors = {
-                    "topic": "blue", "quiz": "green",
-                    "assessment": "yellow", "feedback": "magenta",
-                }
-
-                table = Table(box=box.SIMPLE_HEAVY, show_header=True)
-                table.add_column("#", style="dim", width=4)
-                table.add_column("Type", width=6)
-                table.add_column("Number", width=10)
-                table.add_column("Name", min_width=30)
-
-                selectable_items = []
-                for i, item in enumerate(items):
-                    itype = item.get("item_type", "unknown")
-                    emoji = type_emojis.get(itype, "❓")
-                    color = type_colors.get(itype, "white")
-                    num = item.get("quiz_number", "-")
-                    text = item.get("text", "Unknown")
-
-                    table.add_row(
-                        str(i + 1),
-                        emoji,
-                        f"[{color}]{num}[/]",
-                        f"[{color}]{text[:55]}[/]",
+                # Display items for user selection (or auto-select all when running headless/non-interactively)
+                if getattr(self.dashboard, "non_interactive", False):
+                    self.dashboard.log_info(
+                        f"Non-interactive run: selecting all {len(items)} item(s) in Module {module_num}"
                     )
-                    selectable_items.append(item)
+                    selectable_items = (
+                        list(items)
+                        if include_assessment
+                        else [i for i in items if i.get("item_type") != "assessment"]
+                    )
+                    selected_indices = list(range(len(selectable_items)))
+                else:
+                    console.print()
+                    console.print(f"[bold bright_cyan]Module {module_num}: {module_name}[/]")
+                    console.print()
 
-                console.print(table)
-                console.print()
+                    type_emojis = {
+                        "topic": "📖", "quiz": "📝",
+                        "assessment": "🎯", "feedback": "📋",
+                    }
+                    type_colors = {
+                        "topic": "blue", "quiz": "green",
+                        "assessment": "yellow", "feedback": "magenta",
+                    }
 
-                # Get user selection
-                selection_input = Prompt.ask(
-                    "[bold cyan]Select items[/] "
-                    "[dim](comma-separated numbers, range like 1-5, or 'all')[/]",
-                    default="all"
-                )
+                    table = Table(box=box.SIMPLE_HEAVY, show_header=True)
+                    table.add_column("#", style="dim", width=4)
+                    table.add_column("Type", width=6)
+                    table.add_column("Number", width=10)
+                    table.add_column("Name", min_width=30)
 
-                # Parse selection
-                selected_indices = self._parse_selection(selection_input, len(selectable_items))
+                    selectable_items = []
+                    for i, item in enumerate(items):
+                        itype = item.get("item_type", "unknown")
+                        emoji = type_emojis.get(itype, "❓")
+                        color = type_colors.get(itype, "white")
+                        num = item.get("quiz_number", "-")
+                        text = item.get("text", "Unknown")
+
+                        table.add_row(
+                            str(i + 1),
+                            emoji,
+                            f"[{color}]{num}[/]",
+                            f"[{color}]{text[:55]}[/]",
+                        )
+                        selectable_items.append(item)
+
+                    console.print(table)
+                    console.print()
+
+                    # Get user selection
+                    selection_input = Prompt.ask(
+                        "[bold cyan]Select items[/] "
+                        "[dim](comma-separated numbers, range like 1-5, or 'all')[/]",
+                        default="all"
+                    )
+
+                    # Parse selection
+                    selected_indices = self._parse_selection(selection_input, len(selectable_items))
 
                 if not selected_indices:
                     console.print("[yellow]No items selected. Skipping module.[/]")

@@ -95,7 +95,8 @@ class OSBrowserManager:
     def __init__(self, config: Config, dashboard=None):
         self.config = config
         self.dashboard = dashboard
-        self.ocr = WinOcrWorker()
+        ocr_timeout = float(config.get("os.ocr_read_timeout_seconds", 25.0) or 25.0)
+        self.ocr = WinOcrWorker(read_timeout=ocr_timeout)
 
         self._quiz_profile = str(PROFILES_DIR / "quiz-profile")
         self._gemini_profile = str(PROFILES_DIR / "gemini-profile")
@@ -166,9 +167,10 @@ class OSBrowserManager:
             stderr=subprocess.DEVNULL,
         )
 
-        # Wait up to 20s for the newly created Quiz Chrome window handle
+        # Wait for the newly created Quiz Chrome window handle
         self.quiz_hwnd = None
-        deadline = time.time() + 20.0
+        wait_sec = max(1.0, float(self.config.get("os.chrome_window_wait_seconds", 20.0) or 20.0))
+        deadline = time.time() + wait_sec
         while time.time() < deadline:
             new_hwnds = _visible_chrome_hwnds() - before_hwnds
             if new_hwnds:

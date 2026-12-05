@@ -9,6 +9,8 @@ logs/*
 !logs/.gitkeep
 screenshots/*
 !screenshots/.gitkeep
+data/*
+!data/.gitkeep
 profiles/
 *.tmp
 
@@ -18,5 +20,6 @@ __pycache__/
 .pytest_cache/
 .venv/
 venv/
+_python311/
 build/
 dist/

@@ -158,7 +158,7 @@
       <div class="logo">🎓</div>
       <div>
         <h1>Quiz Solver <span style="color:var(--accent)">v3</span> — Web Command Center</h1>
-        <p>Single-user local engine · optional token-locked Cloudflare view</p>
+        <p>Localhost 127.0.0.1 default · opt-in token-locked Cloudflare tunnel</p>
       </div>
     </div>
     <div class="pills">
@@ -211,6 +211,7 @@
           <button class="btn primary" id="btnStart">▶ Start run</button>
           <button class="btn danger" id="btnStop">■ Stop</button>
           <button class="btn ghost" id="btnPause" onclick="togglePause()">⏸ Pause</button>
+          <button class="btn ghost" id="btnTunnel" onclick="toggleTunnel()">🌍 Tunnel: Off</button>
           <button class="btn ghost" id="btnSettings">⚙ Settings</button>
           <button class="btn ghost" onclick="location.reload()">↻ Refresh</button>
         </div>
@@ -329,7 +330,7 @@
   </div>
 
   <div class="toast" id="toast"></div>
-  <div class="footer">Quiz Solver v3 · 127.0.0.1 + token-guarded Cloudflare tunnel · DOM + OS vision</div>
+  <div class="footer">Quiz Solver v3 · 127.0.0.1 local default + opt-in Cloudflare tunnel · DOM + OS vision</div>
 
 <script>
 const _urlToken = new URLSearchParams(window.location.search).get("token") || "";
@@ -351,6 +352,7 @@ let lastShotObjUrl = "";
 let pollBusy = false;
 let chartMode = "cum";
 let lastAnalytics = {};
+let engineUserPicked = false;
 
 function fmtTime(sec){
   sec = Math.max(0, Math.floor(sec || 0));
@@ -439,7 +441,18 @@ function render(s){
   document.getElementById('pillPlatform').innerHTML = '<span class="dot"></span>PLATFORM: ' + esc(s.platform || navigator.platform);
   document.getElementById('pillEngine').innerHTML = '<span class="dot"></span>ENGINE: ' + (running ? 'ACTIVE' : 'IDLE');
   const pt = document.getElementById('pillTunnel');
-  if (s.tunnel_url) { pt.style.display = 'inline-flex'; pt.className = 'pill live'; } else { pt.style.display = 'none'; }
+  const bt = document.getElementById('btnTunnel');
+  if (s.tunnel_url) {
+    pt.style.display = 'inline-flex'; pt.className = 'pill live';
+    if (bt) { bt.textContent = '🌍 Tunnel: On'; bt.classList.add('paused'); }
+  } else {
+    pt.style.display = 'none';
+    if (bt) { bt.textContent = '🌍 Tunnel: Off'; bt.classList.remove('paused'); }
+  }
+  if (!engineUserPicked && s.platform === 'win32') {
+    engineUserPicked = true;
+    document.getElementById('engine').value = 'os';
+  }
 
   document.getElementById('vStatus').textContent = s.status || '—';
   document.getElementById('vCourse').textContent = s.course_code || '—';
@@ -595,6 +608,17 @@ async function togglePause(){
     toast(paused ? 'Automation paused' : 'Automation resumed');
   }
 }
+async function toggleTunnel(){
+  const bt = document.getElementById('btnTunnel');
+  if (bt) bt.disabled = true;
+  try{
+    const r = await fetch(withToken('/api/tunnel'), {method:'POST', headers: apiHeaders({'Content-Type':'application/json'}), body:'{}'});
+    const d = await r.json();
+    if (!r.ok) throw new Error(d.detail || 'Tunnel request failed');
+    toast(d.enabled ? ('Remote tunnel live & Telegram pinged: ' + d.tunnel_url) : (d.tunnel_url === null ? 'Remote tunnel stopped (or cloudflared unavailable)' : 'Remote tunnel updated'));
+  }catch(e){ toast('Tunnel toggle failed: ' + e.message); }
+  finally{ if (bt) bt.disabled = false; }
+}
 
 async function loadHistory(){
   try{
@@ -613,6 +637,7 @@ async function loadHistory(){
 }
 
 const SETTING_FIELDS = [
+  ['quiz.dashboard_url','Quiz dashboard URL','text'],
   ['quiz.min_pass_grade','Min pass grade (%)','number'],['quiz.max_reattempts','Max re-attempts','number'],
   ['quiz.delay_before_answer','Delay before answer (s)','number'],['quiz.delay_after_answer','Delay after answer (s)','number'],
   ['quiz.delay_before_finish','Delay before finish (s)','number'],['gemini.max_wait_seconds','Gemini wait (s)','number'],
@@ -620,6 +645,7 @@ const SETTING_FIELDS = [
   ['matching.fuzzy_threshold','Fuzzy threshold (0-100)','number'],['browser.headless','Headless browser','bool'],
   ['browser.executable_path','Browser executable (optional)','text'],['captcha.sound_alert','CAPTCHA sound','bool'],
   ['logging.level','Log level','text'],['dashboard.max_log_lines','Dashboard log lines','number'],
+  ['os.chrome_window_wait_seconds','OS window wait (s)','number'],['os.ocr_read_timeout_seconds','OS OCR timeout (s)','number'],
 ];
 let settingsCache = {};
 async function openSettings(){
@@ -651,6 +677,7 @@ async function saveSettings(){
 function closeSettings(){ document.getElementById('settingsModal').classList.remove('show'); }
 
 document.getElementById('btnOpenPng').href = withToken('/api/latest-screenshot');
+document.getElementById('engine').addEventListener('change', () => { engineUserPicked = true; });
 document.getElementById('mode').addEventListener('change', (e) => {
   if (e.target.value === '3') {
     document.getElementById('engine').value = 'os';

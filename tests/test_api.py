@@ -52,7 +52,19 @@ class TestApi(unittest.TestCase):
 
     def test_settings_round_trip(self):
         data = self._get("/api/settings")
-        self.assertIn("quiz.min_pass_grade", data["settings"])
+        for key in (
+            "quiz.min_pass_grade",
+            "quiz.dashboard_url",
+            "os.chrome_window_wait_seconds",
+            "os.ocr_read_timeout_seconds",
+        ):
+            self.assertIn(key, data["settings"])
+
+    def test_tunnel_opt_in_toggle(self):
+        res = self._post("/api/tunnel", {"enable": False})
+        self.assertTrue(res["ok"])
+        self.assertFalse(res["enabled"])
+        self.assertIsNone(res["tunnel_url"])
 
     def test_live_frame_and_demo_run_and_pause(self):
         self.bridge.set_live_frame(b"FAKEJPEGDATA", label="smoke", force=True)

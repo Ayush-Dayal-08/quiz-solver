@@ -76,8 +76,11 @@ class OSMoodleController:
         self.dashboard = dashboard
         self.content_cleaner = ContentScraper()
         self._credentials = self._load_credentials()
+        cfg_dash = str(config.get("quiz.dashboard_url", "") or "").strip() if config else ""
         self.dashboard_url = (
-            self._credentials.get("quiz", {}).get("dashboard_url") or DEFAULT_DASHBOARD_URL
+            cfg_dash
+            or self._credentials.get("quiz", {}).get("dashboard_url")
+            or DEFAULT_DASHBOARD_URL
         )
         self._current_course_code: Optional[str] = None
         self._recovering_session = False
@@ -108,7 +111,7 @@ class OSMoodleController:
                 getattr(getattr(self, "config", None), "get", lambda *a: True)("auth.prefer_portal_sso", True)
             )
             await self.browser.reset_quiz_session(PORTAL_LOGIN_URL if prefer_sso else self.dashboard_url)
-            if not await self.ensure_quiz_logged_in():
+            if not await self.ensure_quiz_logged_in(should_stop=getattr(self, "_stop_check", None)):
                 return False
             if reopen_course and self._current_course_code:
                 await self.find_and_open_course(self._current_course_code)
@@ -862,7 +865,7 @@ class OSMoodleController:
         """Navigate to My Courses and wait for course cards to render."""
         await self.browser.navigate_quiz(self.dashboard_url, wait_seconds=3.0)
         await self.recover_if_session_locked(reopen_course=False)
-        if not await self.ensure_quiz_logged_in():
+        if not await self.ensure_quiz_logged_in(should_stop=getattr(self, "_stop_check", None)):
             return False
 
         # Ensure we land on My Courses if login redirected elsewhere
@@ -2578,7 +2581,9 @@ class OSMoodleController:
         if cleaned and len(cleaned) > 20:
             self.content_cleaner._append_to_file(module_num, item_num, item_text, cleaned)
 
-        return cleaned, marked_done or True
+        if not marked_done:
+            logger.warning(f"Topic {item_num} ('{item_text[:40]}') could not verify 'Mark as done'")
+        return cleaned, marked_done
 
     # ─── 3-Phase Summary, Modal, and Grade ──────────────────
 

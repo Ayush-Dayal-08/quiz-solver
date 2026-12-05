@@ -15,6 +15,20 @@ from PIL import Image
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(PROJECT_ROOT))
+SHOTS = PROJECT_ROOT / "screenshots"
+
+if sys.platform != "win32":
+    raise unittest.SkipTest(
+        "OS-vision engine tests require Windows (Win32 SendInput + Windows OCR)"
+    )
+
+
+def shot(name: str) -> Path:
+    path = SHOTS / name
+    if not path.is_file():
+        raise unittest.SkipTest(f"reference screenshot missing: {name}")
+    return path
+
 
 from src.utils import extract_grade_percentage, extract_marks
 from src_os.gemini_vision import GeminiVisionHelper, parse_vision_answers
@@ -41,8 +55,6 @@ from src_os.os_vision import (
     normalize_ocr_qnum,
 )
 
-SHOTS = PROJECT_ROOT / "screenshots"
-
 
 class TestVisionAndOcr(unittest.TestCase):
     @classmethod
@@ -54,7 +66,7 @@ class TestVisionAndOcr(unittest.TestCase):
         cls.ocr.close()
 
     def test_quiz_page_extracts_both_questions_and_matches_options(self):
-        path = SHOTS / "20260814_190044_999114_quiz_page_2_questions.png"
+        path = shot("20260814_190044_999114_quiz_page_2_questions.png")
         with Image.open(path) as img:
             lines = self.ocr.recognize_path_sync(path)
             bbox = (0, 0, img.width, img.height)
@@ -82,7 +94,7 @@ class TestVisionAndOcr(unittest.TestCase):
 
     def test_summary_modal_and_results_screenshots(self):
         # Summary page
-        sum_path = SHOTS / "20260814_190115_479510_summary_page.png"
+        sum_path = shot("20260814_190115_479510_summary_page.png")
         with Image.open(sum_path) as sum_img:
             sum_lines = self.ocr.recognize_path_sync(sum_path)
             self.assertIsNotNone(find_text(sum_lines, "Summary of attempt"))
@@ -91,19 +103,19 @@ class TestVisionAndOcr(unittest.TestCase):
             )
 
         # Confirmation modal
-        mod_path = SHOTS / "20260814_190123_558256_confirmation_modal.png"
+        mod_path = shot("20260814_190123_558256_confirmation_modal.png")
         mod_lines = self.ocr.recognize_path_sync(mod_path)
         self.assertIsNotNone(find_text(mod_lines, "Submit all your answers and finish?"))
 
         # Results page grade parsing
-        res_path = SHOTS / "20260814_190127_268614_results_page.png"
+        res_path = shot("20260814_190127_268614_results_page.png")
         res_lines = self.ocr.recognize_path_sync(res_path)
         page_text = "\n".join(l.text for l in res_lines)
         self.assertEqual(extract_grade_percentage(page_text), 100.0)
         self.assertEqual(extract_marks(page_text), "10.00/10.00")
 
     def test_module_card_scan_and_done_badge(self):
-        mod_path = SHOTS / "20260814_182805_738284_module_1_card_scan.png"
+        mod_path = shot("20260814_182805_738284_module_1_card_scan.png")
         with Image.open(mod_path) as img:
             lines = self.ocr.recognize_path_sync(mod_path)
             intro_topic = find_text(lines, "1.1.1 Introduction")
@@ -129,7 +141,7 @@ class TestVisionAndOcr(unittest.TestCase):
             self.assertFalse(has_green_done_badge(img, 0, 0, quiz_box, lines))
 
     def test_login_page_captcha_detected(self):
-        login_cap = SHOTS / "20261202_210102_653232_os_login_check.png"
+        login_cap = shot("20261202_210102_653232_os_login_check.png")
         if login_cap.exists():
             lines = self.ocr.recognize_path_sync(login_cap)
             self.assertTrue(OSMoodleController._is_login_screen(lines))
@@ -138,8 +150,8 @@ class TestVisionAndOcr(unittest.TestCase):
     def test_solved_login_recaptcha_checkmark_and_back_to_back_ocr(self):
         # Exercises back-to-back recognize_image_sync calls (regression for Errno 22 lock)
         # and verifies solved green checkmark on 20261202_211042_627042_os_login_pre_submit.png.
-        solved_path = SHOTS / "20261202_211042_627042_os_login_pre_submit.png"
-        unsolved_path = SHOTS / "20261202_210102_653232_os_login_check.png"
+        solved_path = shot("20261202_211042_627042_os_login_pre_submit.png")
+        unsolved_path = shot("20261202_210102_653232_os_login_check.png")
         if solved_path.exists() and unsolved_path.exists():
             with Image.open(solved_path) as simg, Image.open(unsolved_path) as uimg:
                 slines = self.ocr.recognize_image_sync(simg)
@@ -160,7 +172,7 @@ class TestVisionAndOcr(unittest.TestCase):
                 )
 
     def test_module_2_never_fuzzy_matches_module_1(self):
-        path = SHOTS / "20261202_214214_714676_os_module_2_lookup.png"
+        path = shot("20261202_214214_714676_os_module_2_lookup.png")
         if path.exists():
             lines = self.ocr.recognize_path_sync(path)
             self.assertIsNone(
@@ -173,8 +185,8 @@ class TestVisionAndOcr(unittest.TestCase):
             self.assertGreater(mod1[1].x, 450)
 
     def test_inpage_spinner_detected_and_search_bar_excluded(self):
-        loading_a = SHOTS / "20261202_215450_027478_os_module_2_lookup.png"
-        loading_b = SHOTS / "20261202_215459_957411_os_module_2_not_found.png"
+        loading_a = shot("20261202_215450_027478_os_module_2_lookup.png")
+        loading_b = shot("20261202_215459_957411_os_module_2_not_found.png")
         if loading_a.exists() and loading_b.exists():
             with Image.open(loading_a) as img_a, Image.open(loading_b) as img_b:
                 self.assertEqual(classify_viewport_activity(img_a, img_a), "idle")
@@ -189,12 +201,12 @@ class TestVisionAndOcr(unittest.TestCase):
                 )
 
     def test_session_lock_and_module_sidebar_isolation(self):
-        lock_path = SHOTS / "20261202_225158_319016_os_module_2_lookup.png"
+        lock_path = shot("20261202_225158_319016_os_module_2_lookup.png")
         if lock_path.exists():
             lock_lines = self.ocr.recognize_path_sync(lock_path)
             self.assertTrue(detect_session_lock_error(lock_lines))
 
-        mod3_path = SHOTS / "20261202_224205_595176_os_module_2_lookup.png"
+        mod3_path = shot("20261202_224205_595176_os_module_2_lookup.png")
         if mod3_path.exists():
             with Image.open(mod3_path) as mimg:
                 mlines = self.ocr.recognize_image_sync(mimg)
@@ -205,9 +217,9 @@ class TestVisionAndOcr(unittest.TestCase):
                 self.assertFalse(OSMoodleController._is_on_module_page(2, bbox, mlines))
 
     def test_quiz_114_and_113_extract_all_questions_and_widget_rows(self):
-        q114 = SHOTS / "20261203_092112_708691_os_quiz_1_1_4_p1_s0.png"
-        q114_saved = SHOTS / "20261203_092149_644430_os_quiz_1_1_4_p1_s0.png"
-        q113 = SHOTS / "20261203_091645_898574_os_quiz_1_1_3_p1_s0.png"
+        q114 = shot("20261203_092112_708691_os_quiz_1_1_4_p1_s0.png")
+        q114_saved = shot("20261203_092149_644430_os_quiz_1_1_4_p1_s0.png")
+        q113 = shot("20261203_091645_898574_os_quiz_1_1_3_p1_s0.png")
         if q114.exists() and q114_saved.exists() and q113.exists():
             with Image.open(q114) as img:
                 lines = self.ocr.recognize_image_sync(img)
@@ -3779,6 +3791,49 @@ class TestV3MergedFixes(unittest.TestCase):
                 loaded = OSMoodleController._load_credentials()
             self.assertEqual(loaded, {})
             self.assertTrue(any("credentials" in line.lower() for line in log_cm.output))
+
+        # N-04: unreadable grade counts as FAILED after retry (never PASSED)
+        orch_n04 = OSOrchestrator.__new__(OSOrchestrator)
+        orch_n04._running = True
+        orch_n04.dashboard = MagicMock()
+        orch_n04.memory = MagicMock()
+        orch_n04.moodle = MagicMock()
+        orch_n04.moodle.extract_grade = AsyncMock(return_value={"grade_percentage": None, "marks": None})
+        with patch("src_os.os_orchestrator.asyncio.sleep", AsyncMock()):
+            ok_grade = asyncio.run(
+                orch_n04._finalize_quiz_grade({"quiz_number": "1.1"}, 1, "1.1", 50.0, 1, [], [], [])
+            )
+        self.assertFalse(ok_grade)
+        self.assertEqual(orch_n04.moodle.extract_grade.await_count, 2)
+        orch_n04.dashboard.quiz_completed.assert_called_once_with(passed=False)
+
+        # N-05 & N-07: OSQuizSolver stop check cancels wait_if_captcha and _finish_quiz_pages_loop
+        m_n05 = MagicMock()
+        m_n05.wait_if_captcha = AsyncMock(side_effect=lambda should_stop=None: should_stop())
+        qs_n05 = OSQuizSolver(cfg, MagicMock(), m_n05, MagicMock(), MagicMock(), stop_check=lambda: True)
+        res_loop, _ = asyncio.run(qs_n05._finish_quiz_pages_loop("1.1", set(), [], True, True, False, ""))
+        self.assertFalse(res_loop)
+
+        # N-06: read_and_complete_topic returns marked_done=False when Mark as done wasn't found
+        m_n06 = OSMoodleController.__new__(OSMoodleController)
+        m_n06.browser = MagicMock()
+        m_n06.browser.scroll_to_top = AsyncMock()
+        m_n06.browser.capture_and_ocr = AsyncMock(
+            return_value=(MagicMock(), (0, 0, 1000, 800), [OcrLine("Important Links", 10, 400, 120, 20)])
+        )
+        m_n06.content_cleaner = MagicMock()
+        m_n06.content_cleaner._clean_text.return_value = "short"
+        _, done_flag = asyncio.run(m_n06.read_and_complete_topic("1.1.1", "Intro", 1))
+        self.assertFalse(done_flag)
+
+        # N-09: OS _prompt_user_selection filters assessments when include_assessments=False in non-interactive runs
+        orch_n04.dashboard.non_interactive = True
+        sel_items = [
+            {"item_type": "topic", "quiz_number": "1.1.1", "text": "T1"},
+            {"item_type": "assessment", "quiz_number": "1.2", "text": "Assess"},
+        ]
+        chosen_no_assess = orch_n04._prompt_user_selection(1, sel_items, include_assessments=False)
+        self.assertEqual([i["item_type"] for i in chosen_no_assess], ["topic"])
 
 
 if __name__ == "__main__":

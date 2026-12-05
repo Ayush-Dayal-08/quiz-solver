@@ -130,10 +130,11 @@ class OcrLine:
 class WinOcrWorker:
     """Persistent PowerShell WinRT OCR worker for low-latency screen text coordinates."""
 
-    def __init__(self):
+    def __init__(self, read_timeout: float = 25.0):
         self._proc: Optional[subprocess.Popen] = None
         self._lock = threading.Lock()
         self._tmp_img = SCREENSHOTS_DIR / "_os_ocr_tmp.png"
+        self._read_timeout = max(0.05, float(read_timeout or 25.0))
 
     def _ensure_started(self):
         if self._proc is not None and self._proc.poll() is None:
@@ -148,15 +149,16 @@ class WinOcrWorker:
             encoding="utf-8",
             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
         )
-        ready = self._read_line_with_timeout(timeout=20.0).strip()
+        ready = self._read_line_with_timeout(timeout=self._read_timeout).strip()
         if ready != "READY":
             self.close()
             raise RuntimeError(f"WinRT OCR worker failed to start: {ready}")
 
-    def _read_line_with_timeout(self, timeout: float = 25.0) -> str:
+    def _read_line_with_timeout(self, timeout: Optional[float] = None) -> str:
         """Read one stdout line from persistent PowerShell OCR worker with hang watchdog."""
         if self._proc is None or self._proc.stdout is None:
             raise RuntimeError("WinRT OCR worker is not running")
+        wait_sec = self._read_timeout if timeout is None else float(timeout)
         out_q: queue.Queue = queue.Queue(maxsize=1)
         proc = self._proc
 
@@ -168,7 +170,7 @@ class WinOcrWorker:
 
         threading.Thread(target=_reader, daemon=True).start()
         try:
-            item = out_q.get(timeout=max(0.05, float(timeout)))
+            item = out_q.get(timeout=max(0.05, wait_sec))
         except queue.Empty:
             try:
                 proc.kill()
@@ -176,7 +178,7 @@ class WinOcrWorker:
                 pass
             if self._proc is proc:
                 self._proc = None
-            raise TimeoutError(f"Windows OCR worker did not respond within {timeout:.0f}s")
+            raise TimeoutError(f"Windows OCR worker did not respond within {wait_sec:.0f}s")
         if isinstance(item, BaseException):
             raise item
         return item
@@ -194,7 +196,7 @@ class WinOcrWorker:
                     self._ensure_started()
                     self._proc.stdin.write(resolved + "\n")
                     self._proc.stdin.flush()
-                    raw = self._read_line_with_timeout(timeout=25.0).strip()
+                    raw = self._read_line_with_timeout(timeout=self._read_timeout).strip()
                     if raw:
                         last_err = None
                         break

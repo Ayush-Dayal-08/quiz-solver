@@ -163,7 +163,7 @@ class RunManager:
                     )
                 else:
                     courses = [c.strip().upper() for c in course.split(",") if c.strip()]
-                    await orch.run_selective(courses, modules)
+                    await orch.run_selective(courses, modules, include_assessment=include_assessment)
             finally:
                 self._os_orchestrator = None
             return
@@ -191,6 +191,7 @@ class RunManager:
                 await orch.run_selective(
                     course_code=course,
                     target_modules=modules,
+                    include_assessment=include_assessment,
                 )
         finally:
             self._orchestrator = None
@@ -276,6 +277,7 @@ class RunManager:
 # ─────────────────────────────────────────────────────────────
 
 ALLOWED_SETTINGS = {
+    "quiz.dashboard_url": str,
     "quiz.delay_before_answer": float,
     "quiz.delay_after_answer": float,
     "quiz.delay_before_finish": float,
@@ -292,6 +294,8 @@ ALLOWED_SETTINGS = {
     "captcha.sound_alert": bool,
     "logging.level": str,
     "dashboard.max_log_lines": int,
+    "os.chrome_window_wait_seconds": float,
+    "os.ocr_read_timeout_seconds": float,
 }
 
 
@@ -540,6 +544,32 @@ def create_app(target_bridge: DashboardBridge) -> FastAPI:
             "status_emoji": target_bridge.status_emoji,
         }
 
+    @local_app.post("/api/tunnel")
+    async def toggle_tunnel(request: Request):
+        enable = None
+        raw = await request.body()
+        if raw:
+            try:
+                body = json.loads(raw.decode("utf-8"))
+                if isinstance(body, dict) and body.get("enable") is not None:
+                    enable = bool(body["enable"])
+            except Exception:
+                pass
+        currently_on = bool(target_bridge.tunnel_url)
+        if enable is None:
+            enable = not currently_on
+        if not enable:
+            await asyncio.to_thread(target_bridge.stop_tunnel)
+            return {"ok": True, "enabled": False, "tunnel_url": None}
+        t_url = target_bridge.tunnel_url or await asyncio.to_thread(target_bridge.start_tunnel)
+        if t_url:
+            await asyncio.to_thread(
+                target_bridge.notify_telegram_start,
+                tunnel_url=t_url,
+                mode_label="Web Command Center (opt-in)",
+            )
+        return {"ok": bool(t_url), "enabled": bool(t_url), "tunnel_url": t_url}
+
     @local_app.websocket("/ws")
     async def websocket_endpoint(ws: WebSocket):
         ok, _ = _authorize_request(ws.headers, ws.query_params, ws.cookies, target_bridge)
@@ -643,12 +673,15 @@ def stop_embedded_server(handle) -> None:
 
 def main():
     port = int(os.environ.get("QUIZ_DASHBOARD_PORT", "8765"))
-    no_tunnel = os.environ.get("QUIZ_NO_TUNNEL", "").strip() in ("1", "true", "yes")
+    enable_tunnel = (
+        os.environ.get("QUIZ_ENABLE_TUNNEL", "").strip().lower() in ("1", "true", "yes")
+        and os.environ.get("QUIZ_NO_TUNNEL", "").strip().lower() not in ("1", "true", "yes")
+    )
     bridge.web_port = port
     bridge.web_url = f"http://127.0.0.1:{port}"
     print(f"Quiz Solver v3 dashboard: {bridge.web_url}")
 
-    if not no_tunnel:
+    if enable_tunnel:
         def _bg_tunnel():
             time.sleep(1.2)
             t_url = bridge.start_tunnel()

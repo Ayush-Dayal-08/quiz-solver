@@ -253,6 +253,59 @@ class TestDomEngineFixes(unittest.TestCase):
         moodle_page.inner_text = AsyncMock(side_effect=AssertionError("Should not read body on normal course view"))
         self.assertFalse(asyncio.run(al.is_login_page(moodle_page, "quiz")))
 
+    def test_n03_n09_dom_selective_non_interactive_excludes_assessments(self):
+        cfg = Config()
+        orch = Orchestrator.__new__(Orchestrator)
+        orch._running = True
+        orch.config = cfg
+        orch.activity = MagicMock()
+        orch.dashboard = MagicMock()
+        orch.dashboard.non_interactive = True
+        orch.dashboard.set_status = MagicMock()
+        orch.dashboard.log_info = MagicMock()
+        orch.dashboard.log_success = MagicMock()
+        orch.dashboard.log_error = MagicMock()
+        orch.dashboard.set_module = MagicMock()
+        orch.dashboard.set_quiz = MagicMock()
+        orch.dashboard.error_count = 0
+        orch.dashboard.update = AsyncMock()
+        orch.browser = MagicMock()
+        page = MagicMock()
+        page.goto = AsyncMock()
+        orch.browser.get_quiz_page = AsyncMock(return_value=page)
+        orch.captcha = MagicMock()
+        orch.captcha.wait_if_paused = AsyncMock()
+        orch._startup = AsyncMock(return_value=True)
+        orch._ensure_quiz_logged_in = AsyncMock()
+        orch._shutdown = AsyncMock()
+        orch._run_start_time = 0.0
+        orch._total_questions_answered = 0
+        orch.explorer = MagicMock()
+        orch.explorer.explore = AsyncMock(return_value={})
+        orch.content_scraper = MagicMock()
+        orch.memory = MagicMock()
+        orch.memory.get_site_map.return_value = {
+            "module_name": "Mod 1",
+            "items": [
+                {"item_type": "topic", "quiz_number": "1.1.1", "text": "T1", "url": "https://x/t1"},
+                {"item_type": "assessment", "quiz_number": "1.2", "text": "Assess 1", "url": "https://x/a1"},
+            ],
+        }
+        orch._scrape_and_accumulate = AsyncMock(return_value="body")
+        orch._process_content_item = AsyncMock(return_value=True)
+        orch._process_assessment_with_permission = AsyncMock(
+            side_effect=AssertionError("Assessment must not run when include_assessment=False")
+        )
+        orch._total_content_completed = 0
+        orch._total_quizzes_completed = 0
+
+        with patch("src.orchestrator.Prompt.ask", side_effect=AssertionError("Prompt.ask must not be called")), \
+             patch("src.orchestrator.human_delay", AsyncMock()):
+            asyncio.run(orch.run_selective("CSIT120", [1], include_assessment=False))
+
+        orch._process_content_item.assert_awaited_once()
+        orch._process_assessment_with_permission.assert_not_awaited()
+
 
 if __name__ == "__main__":
     unittest.main()

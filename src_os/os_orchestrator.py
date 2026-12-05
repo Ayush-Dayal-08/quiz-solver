@@ -45,8 +45,15 @@ class OSOrchestrator:
         self.activity = ActivityLogger()
 
         self.moodle = OSMoodleController(config, self.browser, self.memory, dashboard)
+        self.moodle._stop_check = lambda: not self._running
         self.quiz_solver = OSQuizSolver(
-            config, self.browser, self.moodle, self.gemini, self.memory, dashboard=dashboard
+            config,
+            self.browser,
+            self.moodle,
+            self.gemini,
+            self.memory,
+            dashboard=dashboard,
+            stop_check=lambda: not self._running,
         )
 
         self._running = False
@@ -803,7 +810,7 @@ class OSOrchestrator:
 
     # ─── Mode 2: Selective ──────────────────────────────────
 
-    async def run_selective(self, course_codes, target_modules):
+    async def run_selective(self, course_codes, target_modules, include_assessment: bool = True):
         self._dash_call("set_mode", "Selective (Mode 2)")
         courses = [course_codes] if isinstance(course_codes, str) else [c for c in course_codes if c]
         total_planned_mods = sum(len(self._resolve_course_modules(c, target_modules)) for c in courses)
@@ -838,7 +845,9 @@ class OSOrchestrator:
                         continue
 
                     await self.dashboard.stop()
-                    selected = self._prompt_user_selection(mod_num, items)
+                    selected = self._prompt_user_selection(
+                        mod_num, items, include_assessments=include_assessment
+                    )
                     await self.dashboard.start()
                     if not selected:
                         continue
@@ -855,7 +864,9 @@ class OSOrchestrator:
         finally:
             await self._shutdown()
 
-    def _prompt_user_selection(self, mod_num: int, items: list) -> list:
+    def _prompt_user_selection(
+        self, mod_num: int, items: list, include_assessments: bool = True
+    ) -> list:
         table = Table(box=box.SIMPLE_HEAVY, show_header=True)
         table.add_column("#", style="dim", width=4)
         table.add_column("Type", width=11)
@@ -873,6 +884,8 @@ class OSOrchestrator:
         console.print(table)
         if getattr(self.dashboard, "non_interactive", False):
             self.dashboard.log_info("Non-interactive run: selecting all module items")
+            if not include_assessments:
+                items = [i for i in items if i.get("item_type") != "assessment"]
             return list(items)
         sel = Prompt.ask(
             "[bold cyan]Select items[/] [dim](e.g. 1,3,5-8 or 'all')[/]",
@@ -1113,8 +1126,14 @@ class OSOrchestrator:
         grade = grade_info.get("grade_percentage")
 
         if grade is None:
-            self.dashboard.quiz_completed(passed=True)
-            return True
+            await asyncio.sleep(2.5)
+            grade_info = await self.moodle.extract_grade()
+            grade = grade_info.get("grade_percentage")
+
+        if grade is None:
+            self.dashboard.log_error(f"Quiz {quiz_num}: grade unread — counting as FAILED")
+            self.dashboard.quiz_completed(passed=False)
+            return False
 
         marks = grade_info.get("marks") or "N/A"
         passed = grade >= min_grade
@@ -1161,6 +1180,8 @@ class OSOrchestrator:
         self.dashboard.set_status("SCRAPING QUIZZES", "🔍")
         await self.dashboard.update()
         for sess in tab_sessions:
+            if not getattr(self, "_running", True):
+                break
             await self._wait_if_paused()
             item = sess["item"]
             qnum = str(item.get("quiz_number") or "?")
@@ -1195,6 +1216,8 @@ class OSOrchestrator:
         self.dashboard.set_status("MARKING QUIZZES", "✍️")
         await self.dashboard.update()
         for sess in tab_sessions:
+            if not getattr(self, "_running", True):
+                break
             if sess.get("failed"):
                 continue
             await self._wait_if_paused()
@@ -1221,6 +1244,8 @@ class OSOrchestrator:
         self.dashboard.set_status("SUBMITTING ALL", "📤")
         await self.dashboard.update()
         for sess in tab_sessions:
+            if not getattr(self, "_running", True):
+                break
             if sess.get("failed"):
                 continue
             await self._wait_if_paused()
@@ -1236,7 +1261,7 @@ class OSOrchestrator:
             item = sess["item"]
             qnum = str(item.get("quiz_number") or "?")
             await self.moodle.browser.switch_to_tab(sess["tab"])
-            if not sess.get("failed"):
+            if not sess.get("failed") and getattr(self, "_running", True):
                 await self.moodle.browser.wait_for_page_load(
                     min_wait=1.0,
                     max_spinner_timeout=240.0,

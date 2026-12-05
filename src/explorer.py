@@ -153,7 +153,7 @@ class Explorer:
                 await self._expand_module(page, module_element, module_name)
                 await human_delay(0.5, 0.2)
             except Exception:
-                logger.debug(f"Could not expand module (element may be stale)")
+                logger.debug("Could not expand module (element may be stale)")
 
             # Scan items inside this module
             card_url = module_card_urls.get(module_num)

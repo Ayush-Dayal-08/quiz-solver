@@ -495,7 +495,7 @@ class QuizScraper:
                                 """, radio)
                                 is_checked = await radio.is_checked()
                                 if is_checked:
-                                    logger.info(f"✓ Strategy 2 (label→radio JS): verified checked")
+                                    logger.info("✓ Strategy 2 (label→radio JS): verified checked")
                                     return True
 
                         # Fallback: click the label itself, then verify

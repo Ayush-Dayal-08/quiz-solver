@@ -386,6 +386,7 @@ class OSQuizSolver:
         gemini: GeminiVisionHelper,
         memory: MemoryManager,
         dashboard=None,
+        stop_check=None,
     ):
         self.config = config
         self.browser = browser
@@ -393,6 +394,7 @@ class OSQuizSolver:
         self.gemini = gemini
         self.memory = memory
         self.dashboard = dashboard
+        self._stop_check = stop_check or (lambda: False)
         self.last_selections: List[dict] = []
 
     async def scrape_and_query_tab(
@@ -403,7 +405,7 @@ class OSQuizSolver:
         screenshot_only_prompt_prefix: str = "",
     ) -> dict:
         """Stage 3 helper: capture first screen of current quiz tab and query Gemini without clicking."""
-        await self.moodle.wait_if_captcha()
+        await self.moodle.wait_if_captcha(should_stop=self._stop_check)
         await self.browser.scroll_to_top()
         await self._close_quiz_drawer_if_overlapping()
 
@@ -509,7 +511,7 @@ class OSQuizSolver:
         + Win32 OS mouse clicks. Handles single-choice and multi-option MCQs.
         """
         self.last_selections = []
-        await self.moodle.wait_if_captcha()
+        await self.moodle.wait_if_captcha(should_stop=self._stop_check)
         await self.browser.scroll_to_top()
         await self._close_quiz_drawer_if_overlapping()
         return await self._finish_quiz_pages_loop(
@@ -543,8 +545,10 @@ class OSQuizSolver:
         first_page_ready = True
 
         while True:
+            if self._stop_check():
+                return False, asked_texts
             if not first_page_ready:
-                await self.moodle.wait_if_captcha()
+                await self.moodle.wait_if_captcha(should_stop=self._stop_check)
                 await self.browser.scroll_to_top()
                 await self._close_quiz_drawer_if_overlapping()
                 scan_current_page = True
@@ -555,6 +559,8 @@ class OSQuizSolver:
             if scan_current_page:
                 last_page_sig = initial_sig
                 for scroll_step in range(start_scroll_step, 12):
+                    if self._stop_check():
+                        return False, asked_texts
                     img, bbox, lines = await self.browser.capture_and_ocr(
                         label=f"os_quiz_{quiz_num}_p{page_idx}_s{scroll_step}"
                     )

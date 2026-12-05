@@ -5,6 +5,8 @@
 
 # --- Moodle Quiz Platform ---
 quiz:
+  # Dashboard / My Courses landing URL
+  dashboard_url: "https://amigo.amityonline.com/my/courses.php"
   # Delay (seconds) before clicking an answer — looks more human
   delay_before_answer: 1.5
   # Delay after clicking an answer before moving to next
@@ -93,3 +95,8 @@ exploration:
 # --- Assessment ---
 assessment:
   auto_proceed: true
+
+# --- OS-Level Timing (Windows only) ---
+os:
+  chrome_window_wait_seconds: 20.0
+  ocr_read_timeout_seconds: 25.0

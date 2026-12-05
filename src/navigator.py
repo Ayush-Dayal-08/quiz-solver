@@ -106,7 +106,7 @@ class Navigator:
                 # Feedback forms don't need quiz_number — include by module
                 if item_type == "feedback" and include_content:
                     if item.get("is_completed", False):
-                        logger.debug(f"Skipping feedback — already done")
+                        logger.debug("Skipping feedback — already done")
                         skipped_completed += 1
                         continue
                     self._queue.append(item)
@@ -259,7 +259,6 @@ class Navigator:
             await self._ensure_sidebar_open(page)
             await human_delay(0.5, 0.2)
 
-            quiz_text = item.get("text", "")
             quiz_num = item.get("quiz_number", "")
 
             # Find the item in the sidebar by text match
@@ -375,7 +374,6 @@ class Navigator:
         """Last resort: search the entire page for a link to the quiz."""
         try:
             quiz_num = item.get("quiz_number", "")
-            quiz_text = item.get("text", "")
 
             # Look for links containing the quiz number
             links = await page.query_selector_all("a")
@@ -637,10 +635,7 @@ class Navigator:
                     if not is_visible:
                         continue
 
-                    # Method 2: Check if it has the 'show' class (Moodle 4.x Boost)
-                    classes = await drawer.get_attribute("class") or ""
-                    # In Moodle, drawer is hidden when it doesn't have 'show' class
-                    # But also check it has width > 0
+                    # Method 2: Check it has width > 0 and contains items
                     box = await drawer.bounding_box()
                     if box and box["width"] > 50:
                         # Check if there are actual items inside

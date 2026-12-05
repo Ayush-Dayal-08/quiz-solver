@@ -129,7 +129,11 @@ def parse_args():
     parser.add_argument("-y", "--yes", action="store_true", help="Skip confirmation prompts")
     parser.add_argument("--web-port", type=int, default=8765, help="Localhost web Command Center port")
     parser.add_argument("--no-web", action="store_true", help="Disable localhost web dashboard")
-    parser.add_argument("--no-tunnel", action="store_true", help="Disable Cloudflare temporary public link & Telegram ping")
+    parser.add_argument(
+        "--tunnel",
+        action="store_true",
+        help="Opt in to a temporary Cloudflare public link & Telegram startup ping",
+    )
     parser.add_argument("--debug", action="store_true", help="Enable debug logging")
     parser.add_argument("--no-dashboard", action="store_true", help="Disable Rich dashboard")
     return parser.parse_args()
@@ -218,7 +222,7 @@ def get_interactive_inputs(args) -> dict:
         "no_dashboard": args.no_dashboard,
         "web_port": getattr(args, "web_port", 8765),
         "no_web": getattr(args, "no_web", False),
-        "no_tunnel": getattr(args, "no_tunnel", False),
+        "enable_tunnel": bool(getattr(args, "tunnel", False)),
     }
 
 
@@ -235,7 +239,7 @@ async def main_async(inputs: dict):
     if not inputs.get("no_web", False):
         web_url = dashboard.start_web()
         console.print(f"[bold bright_green]🌐 Web Command Center:[/] [link={web_url}]{web_url}[/link]")
-        if not inputs.get("no_tunnel", False):
+        if inputs.get("enable_tunnel", False):
             tunnel_url = await asyncio.to_thread(dashboard.start_tunnel)
             if tunnel_url:
                 console.print(f"[bold bright_cyan]🌍 Remote Web Access (Cloudflare):[/] [link={tunnel_url}]{tunnel_url}[/link]")
