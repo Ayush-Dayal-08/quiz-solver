@@ -1,0 +1,26 @@
+# Credentials, keys & local user data
+config/credentials.yaml
+memory/telegram_chat_id.txt
+server/api_keys.json
+server/users.db
+patch_rzp*.py
+patch_rzpkey*.py
+inject_keys.py
+*.env
+temp.txt
+
+# Browser session cookies/profiles & runtime logs
+profiles/
+logs/
+__pycache__/
+*.py[cod]
+screenshots/*login*
+screenshots/_os_ocr_tmp.png
+
+# Python venv & compiled executable builds
+venv/
+_python311/
+build/
+build_nuitka/
+dist/
+deploy/*.zip

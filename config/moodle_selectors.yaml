@@ -1,0 +1,243 @@
+# ═══════════════════════════════════════════════════════════════
+#  Moodle CSS Selectors
+#  Pre-configured for standard Moodle LMS.
+#  If your platform differs, update these selectors accordingly.
+# ═══════════════════════════════════════════════════════════════
+
+# --- Quiz Question Page ---
+quiz_page:
+  # The text of the question itself
+  question_text: ".qtext"
+  # Container for all answer options within a single question
+  answer_container: ".answer"
+  # Individual option labels (contains the text like "a. Internal and external")
+  option_labels: ".answer label"
+  # The clickable radio/checkbox input for each option
+  option_input: "input[type='radio'], input[type='checkbox']"
+  # Each question block container
+  question_container: ".que"
+  # Question number/info panel (left side — "Question 1", "Not yet answered", etc.)
+  question_info: ".info"
+  # Question status text within info panel
+  question_status: ".state"
+  # "Next page" button (for paginated quizzes)
+  next_page_button:
+    - "input[name='next']"
+    - ".mod_quiz-next-nav"
+    - "input[value='Next page']"
+  # "Finish attempt" button
+  finish_attempt_button:
+    - "input[value='Finish attempt ...']"
+    - "input[value='Finish attempt...']"
+    - "input[value='Finish attempt']"
+    - ".mod_quiz-next-nav"
+    - "button[type='submit']"
+
+# --- Quiz Landing Page (before attempting) ---
+landing_page:
+  # "Attempt quiz" or "Re-attempt quiz" primary button
+  attempt_button:
+    - "button.btn-primary"
+    - "a.btn-primary"
+    - "input[value='Attempt quiz']"
+    - "input[value='Attempt quiz now']"
+    - "button:has-text('Attempt quiz')"
+    - "a:has-text('Attempt quiz')"
+  # "Re-attempt quiz" button on results page
+  reattempt_button:
+    - "button:has-text('Re-attempt quiz')"
+    - "a:has-text('Re-attempt quiz')"
+    - "input[value='Re-attempt quiz']"
+  # Completion/done badge
+  done_badge:
+    - ".badge"
+    - ".completion-status"
+    - ".automatic-completion-conditions"
+  # Grade display on results page
+  grade_display:
+    - ".bestgrade"
+    - ".grade"
+    - "td:has-text('Grade')"
+
+# --- Summary of Attempt Page ---
+summary_page:
+  # The summary table
+  summary_table: "table.quizsummaryofattempt"
+  # All rows in the summary table body
+  table_rows: "table.quizsummaryofattempt tbody tr"
+  # Status text cell — "Not yet answered" or "Answered"
+  status_cell: "td:nth-child(2)"
+  # "Return to attempt" button
+  return_button:
+    - "input[value='Return to attempt']"
+    - "button:has-text('Return to attempt')"
+    - "a:has-text('Return to attempt')"
+  # "Submit all and finish" button (on summary page)
+  submit_button:
+    - "input[value='Submit all and finish']"
+    - "button:has-text('Submit all and finish')"
+    - "a:has-text('Submit all and finish')"
+
+# --- Confirmation Modal Dialog ---
+modal:
+  # The modal/dialog container
+  dialog:
+    - ".modal.show"
+    - ".modal-dialog"
+    - "[role='dialog']"
+    - ".moodle-dialogue"
+    - ".confirmation-dialogue"
+  # Warning box inside modal ("Questions without a response: X")
+  warning_box:
+    - ".alert-warning"
+    - ".alert"
+    - ".modal-body .alert"
+  # "Submit all and finish" button INSIDE the modal
+  confirm_submit:
+    - ".modal .btn-primary"
+    - ".modal-footer .btn-primary"
+    - ".moodle-dialogue .btn-primary"
+    - "button:has-text('Submit all and finish')"
+  # "Cancel" button inside modal
+  cancel_button:
+    - ".modal .btn-secondary"
+    - ".modal-footer .btn-secondary"
+    - "button:has-text('Cancel')"
+
+# --- Sidebar / Course Index ---
+sidebar:
+  # Hamburger menu toggle button (☰)
+  toggle_button:
+    - "button[data-toggler='drawers']"
+    - "button[aria-controls*='courseindex']"
+    - ".btn-drawer-toggle"
+    - "button.drawer-toggler"
+    - "[data-action='toggle-drawer']"
+  # Drawer/sidebar container
+  drawer:
+    - "#theme_boost-drawers-courseindex"
+    - ".drawer-courseindex"
+    - "[data-region='course-index']"
+  # Module/section headers
+  module_section:
+    - ".courseindex-section"
+    - "[data-for='section']"
+  module_title:
+    - ".courseindex-section-title"
+    - "[data-for='section_title']"
+  # Individual items inside a module
+  item:
+    - ".courseindex-item"
+    - "[data-for='cm']"
+  item_link:
+    - ".courseindex-item-content a"
+    - "[data-for='cm'] a"
+  item_text:
+    - ".courseindex-item-content"
+    - ".courseindex-link"
+  # Completion icons
+  completed_icon:
+    - ".completion-icon .icon[title*='Completed']"
+    - ".completion-icon .icon[title*='Done']"
+    - ".completioninfo .icon"
+  not_completed_icon:
+    - ".completion-icon .icon[title*='Not completed']"
+    - ".completion-icon:not(.complete)"
+
+# --- Results Page ---
+results_page:
+  # Grade/marks information
+  grade_table: ".quizgradetable"
+  grade_value:
+    - ".bestgrade"
+    - ".quizgradetable td"
+  attempt_rows: ".quizattemptsummary tr"
+  # Marks column (e.g., "1.00/2.00")
+  marks_cell: "td:has-text('/')"
+
+# --- CAPTCHA Detection ---
+captcha:
+  # CSS selectors — if ANY match, CAPTCHA is flagged
+  selectors:
+    - "iframe[src*='recaptcha']"
+    - "iframe[src*='hcaptcha']"
+    - "iframe[src*='challenges.cloudflare']"
+    - "[id*='captcha' i]"
+    - "[class*='captcha' i]"
+    - ".g-recaptcha"
+    - "#captcha"
+  # Text patterns in page content (must be specific to avoid false positives!)
+  text_indicators:
+    - "verify you are human"
+    - "complete the captcha"
+    - "i'm not a robot"
+    - "prove you are human"
+    - "please complete the security check"
+    - "cloudflare ray id"
+
+# --- Gemini Web UI ---
+gemini:
+  # Input area for typing prompts
+  input_area:
+    - "div[contenteditable='true']"
+    - ".ql-editor"
+    - "rich-textarea"
+    - "textarea"
+    - "[aria-label*='prompt' i]"
+    - "[aria-label*='message' i]"
+  # Send button
+  send_button:
+    - "button[aria-label*='Send' i]"
+    - "button[data-at='send']"
+    - ".send-button"
+    - "button[mattooltip='Send message']"
+  # Response container (latest message from Gemini)
+  response_container:
+    - ".response-container"
+    - ".model-response-text"
+    - ".message-content"
+    - "[data-message-author-role='MODEL']"
+    - ".markdown"
+  # "Stop generating" button (visible while generating)
+  stop_button:
+    - "button[aria-label*='Stop' i]"
+    - "button:has-text('Stop generating')"
+  # New chat button
+  new_chat_button:
+    - "button[aria-label*='New chat' i]"
+    - "a[aria-label*='New chat' i]"
+    - "button:has-text('New chat')"
+  # Model picker (dropdown/button to select model)
+  model_picker:
+    - "button[aria-label*='model' i]"
+    - "button[data-test-id='model-selector']"
+    - ".model-selector button"
+    - "[aria-haspopup='menu'][aria-label*='model' i]"
+    - "button:has-text('Pro')"
+    - "button:has-text('Flash')"
+  # Pro model option in dropdown
+  model_pro:
+    - "[role='option']:has-text('Pro')"
+    - "[role='menuitem']:has-text('Pro')"
+    - "li:has-text('3.1 Pro')"
+    - "button:has-text('3.1 Pro')"
+    - "[data-model-id*='pro']"
+  # Extended thinking toggle
+  extended_thinking:
+    - "button:has-text('Extended thinking')"
+    - "[role='switch'][aria-label*='thinking' i]"
+    - "[role='menuitem']:has-text('Extended thinking')"
+    - "button[aria-label*='Extended' i]"
+    - "[data-test-id='extended-thinking']"
+  # File upload button (attachment/paperclip icon)
+  file_upload_button:
+    - "button[aria-label*='upload' i]"
+    - "button[aria-label*='attach' i]"
+    - "button[aria-label*='Add file' i]"
+    - "button[data-test-id='upload-file']"
+    - ".upload-button"
+  # Hidden file input element
+  file_input:
+    - "input[type='file']"
+    - "input[accept*='text']"
+    - "input[accept*='.txt']"

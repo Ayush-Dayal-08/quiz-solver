@@ -1,0 +1,678 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Quiz Solver — Command Center</title>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+    <style>
+        :root {
+            --bg-primary: #0a0e17;
+            --bg-secondary: #111827;
+            --bg-card: #1a2332;
+            --bg-card-hover: #1f2b3d;
+            --border: #2a3548;
+            --text-primary: #e2e8f0;
+            --text-secondary: #94a3b8;
+            --text-muted: #64748b;
+            --accent: #3b82f6;
+            --accent-hover: #2563eb;
+            --success: #10b981;
+            --warning: #f59e0b;
+            --danger: #ef4444;
+            --info: #06b6d4;
+            --font-main: 'Inter', -apple-system, sans-serif;
+            --font-mono: 'JetBrains Mono', 'Consolas', monospace;
+            --radius: 10px;
+            --radius-sm: 6px;
+        }
+
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+
+        body {
+            font-family: var(--font-main);
+            background: var(--bg-primary);
+            color: var(--text-primary);
+            min-height: 100vh;
+            line-height: 1.5;
+        }
+
+        /* ─── Header ──────────────────────────── */
+        .header {
+            background: var(--bg-secondary);
+            border-bottom: 1px solid var(--border);
+            padding: 16px 32px;
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+        }
+        .header h1 {
+            font-size: 18px;
+            font-weight: 600;
+            letter-spacing: 0.5px;
+        }
+        .header h1 span { color: var(--accent); }
+        .connection-status {
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            font-size: 13px;
+        }
+        .status-dot {
+            width: 8px; height: 8px;
+            border-radius: 50%;
+            background: var(--danger);
+        }
+        .status-dot.connected { background: var(--success); }
+
+        /* ─── Layout ──────────────────────────── */
+        .container {
+            max-width: 1280px;
+            margin: 0 auto;
+            padding: 24px 32px;
+            display: grid;
+            grid-template-columns: 1fr 380px;
+            gap: 24px;
+        }
+        @media (max-width: 900px) {
+            .container { grid-template-columns: 1fr; }
+        }
+
+        /* ─── Cards ───────────────────────────── */
+        .card {
+            background: var(--bg-card);
+            border: 1px solid var(--border);
+            border-radius: var(--radius);
+            overflow: hidden;
+        }
+        .card-header {
+            padding: 14px 18px;
+            border-bottom: 1px solid var(--border);
+            font-size: 13px;
+            font-weight: 600;
+            text-transform: uppercase;
+            letter-spacing: 1px;
+            color: var(--text-secondary);
+        }
+        .card-body { padding: 18px; }
+
+        /* ─── New Task Form ───────────────────── */
+        .form-row {
+            display: flex;
+            gap: 12px;
+            margin-bottom: 14px;
+        }
+        .form-group {
+            flex: 1;
+            display: flex;
+            flex-direction: column;
+            gap: 4px;
+        }
+        .form-group label {
+            font-size: 11px;
+            font-weight: 500;
+            color: var(--text-muted);
+            text-transform: uppercase;
+            letter-spacing: 0.8px;
+        }
+        .form-group input, .form-group select {
+            background: var(--bg-secondary);
+            border: 1px solid var(--border);
+            border-radius: var(--radius-sm);
+            padding: 9px 12px;
+            color: var(--text-primary);
+            font-family: var(--font-mono);
+            font-size: 13px;
+            outline: none;
+            transition: border-color 0.2s;
+        }
+        .form-group input:focus, .form-group select:focus {
+            border-color: var(--accent);
+        }
+        .checkbox-row {
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            margin-bottom: 14px;
+        }
+        .checkbox-row label {
+            font-size: 13px;
+            color: var(--text-secondary);
+        }
+        .btn {
+            padding: 10px 20px;
+            border: none;
+            border-radius: var(--radius-sm);
+            font-family: var(--font-main);
+            font-size: 13px;
+            font-weight: 600;
+            cursor: pointer;
+            transition: all 0.15s;
+            letter-spacing: 0.3px;
+        }
+        .btn-primary {
+            background: var(--accent);
+            color: white;
+        }
+        .btn-primary:hover { background: var(--accent-hover); }
+        .btn-primary:disabled {
+            opacity: 0.4;
+            cursor: not-allowed;
+        }
+        .btn-success {
+            background: var(--success);
+            color: white;
+        }
+        .btn-danger {
+            background: var(--danger);
+            color: white;
+        }
+        .btn-sm {
+            padding: 6px 14px;
+            font-size: 12px;
+        }
+
+        /* ─── Live Progress ───────────────────── */
+        .progress-section { margin-bottom: 16px; }
+        .progress-label {
+            font-size: 12px;
+            color: var(--text-muted);
+            margin-bottom: 4px;
+        }
+        .progress-value {
+            font-size: 15px;
+            font-weight: 500;
+            font-family: var(--font-mono);
+        }
+        .stats-grid {
+            display: grid;
+            grid-template-columns: repeat(2, 1fr);
+            gap: 12px;
+            margin-top: 16px;
+        }
+        .stat-box {
+            background: var(--bg-secondary);
+            border-radius: var(--radius-sm);
+            padding: 12px;
+            text-align: center;
+        }
+        .stat-box .value {
+            font-size: 22px;
+            font-weight: 700;
+            font-family: var(--font-mono);
+        }
+        .stat-box .label {
+            font-size: 11px;
+            color: var(--text-muted);
+            text-transform: uppercase;
+            letter-spacing: 0.5px;
+            margin-top: 2px;
+        }
+        .stat-box.success .value { color: var(--success); }
+        .stat-box.danger .value { color: var(--danger); }
+        .stat-box.warning .value { color: var(--warning); }
+        .stat-box.info .value { color: var(--info); }
+
+        /* ─── Activity Log ────────────────────── */
+        .log-container {
+            max-height: 320px;
+            overflow-y: auto;
+            font-family: var(--font-mono);
+            font-size: 12px;
+            line-height: 1.7;
+        }
+        .log-container::-webkit-scrollbar { width: 4px; }
+        .log-container::-webkit-scrollbar-track { background: transparent; }
+        .log-container::-webkit-scrollbar-thumb { background: var(--border); border-radius: 2px; }
+        .log-entry {
+            padding: 3px 0;
+            border-bottom: 1px solid rgba(42, 53, 72, 0.4);
+        }
+        .log-time { color: var(--text-muted); }
+        .log-msg { color: var(--text-secondary); }
+
+        /* ─── Task History ────────────────────── */
+        .task-list { list-style: none; }
+        .task-item {
+            padding: 12px 0;
+            border-bottom: 1px solid var(--border);
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+        }
+        .task-item:last-child { border-bottom: none; }
+        .task-id {
+            font-family: var(--font-mono);
+            font-size: 12px;
+            color: var(--text-muted);
+        }
+        .task-info {
+            font-size: 14px;
+            font-weight: 500;
+        }
+        .badge {
+            display: inline-block;
+            padding: 3px 10px;
+            border-radius: 12px;
+            font-size: 11px;
+            font-weight: 600;
+            text-transform: uppercase;
+            letter-spacing: 0.5px;
+        }
+        .badge-pending { background: rgba(245, 158, 11, 0.15); color: var(--warning); }
+        .badge-running { background: rgba(59, 130, 246, 0.15); color: var(--accent); }
+        .badge-completed { background: rgba(16, 185, 129, 0.15); color: var(--success); }
+        .badge-failed { background: rgba(239, 68, 68, 0.15); color: var(--danger); }
+        .badge-paused { background: rgba(139, 92, 246, 0.15); color: #8b5cf6; }
+        .badge-cancelled { background: rgba(100, 116, 139, 0.15); color: var(--text-muted); }
+
+        /* ─── Assessment Banner ───────────────── */
+        .assessment-banner {
+            display: none;
+            background: rgba(245, 158, 11, 0.1);
+            border: 1px solid var(--warning);
+            border-radius: var(--radius);
+            padding: 18px;
+            margin-bottom: 20px;
+            text-align: center;
+        }
+        .assessment-banner.show { display: block; }
+        .assessment-banner h3 {
+            color: var(--warning);
+            margin-bottom: 8px;
+            font-size: 15px;
+        }
+        .assessment-banner p {
+            color: var(--text-secondary);
+            font-size: 13px;
+            margin-bottom: 14px;
+        }
+        .assessment-banner .btn { margin: 0 6px; }
+
+        /* ─── API Key Section ─────────────────── */
+        .key-display {
+            font-family: var(--font-mono);
+            font-size: 12px;
+            background: var(--bg-secondary);
+            padding: 8px 12px;
+            border-radius: var(--radius-sm);
+            word-break: break-all;
+            color: var(--info);
+            margin-bottom: 8px;
+        }
+
+        .empty-state {
+            text-align: center;
+            padding: 32px;
+            color: var(--text-muted);
+            font-size: 13px;
+        }
+    </style>
+</head>
+<body>
+    <!-- Header -->
+    <div class="header">
+        <h1>⚡ Quiz Solver <span>Command Center</span></h1>
+        <div class="connection-status">
+            <div class="status-dot" id="clientDot"></div>
+            <span id="clientStatus">No client connected</span>
+        </div>
+    </div>
+
+    <div class="container">
+        <!-- Left Column -->
+        <div>
+            <!-- Assessment Banner -->
+            <div class="assessment-banner" id="assessmentBanner">
+                <h3>⚠️ Assessment Permission Required</h3>
+                <p>The client is waiting for your permission to start the module assessment.</p>
+                <button class="btn btn-success btn-sm" onclick="assessmentAction('proceed')">✓ Proceed</button>
+                <button class="btn btn-danger btn-sm" onclick="assessmentAction('skip')">✗ Skip</button>
+            </div>
+
+            <!-- New Task -->
+            <div class="card" style="margin-bottom: 20px;">
+                <div class="card-header">📋 New Task</div>
+                <div class="card-body">
+                    <div class="form-row">
+                        <div class="form-group">
+                            <label>Course Code</label>
+                            <input type="text" id="courseCode" placeholder="e.g. CSIT132" />
+                        </div>
+                        <div class="form-group">
+                            <label>Modules</label>
+                            <input type="text" id="modules" placeholder="e.g. 1,2,3" />
+                        </div>
+                        <div class="form-group">
+                            <label>Mode</label>
+                            <select id="taskMode">
+                                <option value="1">Sequential</option>
+                                <option value="2">Selective</option>
+                            </select>
+                        </div>
+                    </div>
+                    <div class="checkbox-row">
+                        <input type="checkbox" id="includeAssessment" />
+                        <label for="includeAssessment">Include Assessment</label>
+                    </div>
+                    <button class="btn btn-primary" id="createTaskBtn" onclick="createTask()">
+                        🚀 Send Task to Client
+                    </button>
+                </div>
+            </div>
+
+            <!-- Live Progress -->
+            <div class="card" style="margin-bottom: 20px;">
+                <div class="card-header">📊 Live Progress</div>
+                <div class="card-body" id="progressBody">
+                    <div class="empty-state">No active task</div>
+                </div>
+            </div>
+
+            <!-- Activity Log -->
+            <div class="card">
+                <div class="card-header">📝 Activity Log</div>
+                <div class="card-body">
+                    <div class="log-container" id="logContainer">
+                        <div class="empty-state">Waiting for activity...</div>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <!-- Right Column -->
+        <div>
+            <!-- Task History -->
+            <div class="card" style="margin-bottom: 20px;">
+                <div class="card-header">📜 Task History</div>
+                <div class="card-body">
+                    <ul class="task-list" id="taskList">
+                        <li class="empty-state">No tasks yet</li>
+                    </ul>
+                </div>
+            </div>
+
+            <!-- API Keys -->
+            <div class="card">
+                <div class="card-header">🔑 API Keys</div>
+                <div class="card-body" id="keysBody">
+                    <div class="empty-state">Loading...</div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        // ─── State ────────────────────────────────
+        let ws = null;
+        let currentTaskId = null;
+
+        // ─── WebSocket ────────────────────────────
+        function connectWS() {
+            const protocol = location.protocol === 'https:' ? 'wss:' : 'ws:';
+            ws = new WebSocket(`${protocol}//${location.host}/ws/dashboard`);
+
+            ws.onopen = () => console.log('Dashboard WS connected');
+
+            ws.onmessage = (event) => {
+                const msg = JSON.parse(event.data);
+                handleMessage(msg);
+            };
+
+            ws.onclose = () => {
+                console.log('Dashboard WS disconnected, reconnecting...');
+                setTimeout(connectWS, 3000);
+            };
+        }
+
+        function handleMessage(msg) {
+            switch (msg.type) {
+                case 'init':
+                    updateClientStatus(msg.data.client_connected);
+                    renderTasks(msg.data.tasks || []);
+                    renderLog(msg.data.activity || []);
+                    break;
+                case 'status_update':
+                    updateProgress(msg.data);
+                    break;
+                case 'task_created':
+                    addTask(msg.data.task || msg.data);
+                    break;
+                case 'task_complete':
+                    refreshTasks();
+                    break;
+                case 'log':
+                    appendLog(msg.data);
+                    break;
+                case 'client_disconnected':
+                    updateClientStatus(false);
+                    break;
+                case 'assessment_request':
+                    showAssessmentBanner(msg.data.task_id);
+                    break;
+            }
+        }
+
+        // ─── Client Status ────────────────────────
+        function updateClientStatus(connected) {
+            const dot = document.getElementById('clientDot');
+            const text = document.getElementById('clientStatus');
+            if (connected) {
+                dot.classList.add('connected');
+                text.textContent = 'Client connected';
+            } else {
+                dot.classList.remove('connected');
+                text.textContent = 'No client connected';
+            }
+        }
+
+        // ─── Create Task ──────────────────────────
+        async function createTask() {
+            const code = document.getElementById('courseCode').value.trim();
+            const mods = document.getElementById('modules').value.trim();
+            const mode = parseInt(document.getElementById('taskMode').value);
+            const assessment = document.getElementById('includeAssessment').checked;
+
+            if (!code || !mods) {
+                alert('Please fill in course code and modules');
+                return;
+            }
+
+            const modules = mods.split(',').map(m => parseInt(m.trim())).filter(m => !isNaN(m));
+            if (modules.length === 0) {
+                alert('Invalid module numbers');
+                return;
+            }
+
+            const btn = document.getElementById('createTaskBtn');
+            btn.disabled = true;
+            btn.textContent = 'Sending...';
+
+            try {
+                const res = await fetch('/api/task', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                        course_code: code,
+                        modules: modules,
+                        mode: mode,
+                        include_assessment: assessment,
+                    }),
+                });
+                const data = await res.json();
+                currentTaskId = data.id;
+                document.getElementById('courseCode').value = '';
+                document.getElementById('modules').value = '';
+            } catch (e) {
+                alert('Failed to create task: ' + e.message);
+            } finally {
+                btn.disabled = false;
+                btn.textContent = '🚀 Send Task to Client';
+            }
+        }
+
+        // ─── Progress Update ──────────────────────
+        function updateProgress(data) {
+            currentTaskId = data.task_id;
+            const body = document.getElementById('progressBody');
+            body.innerHTML = `
+                <div class="progress-section">
+                    <div class="progress-label">Task</div>
+                    <div class="progress-value">${data.task_id || '—'}</div>
+                </div>
+                <div class="progress-section">
+                    <div class="progress-label">Current</div>
+                    <div class="progress-value">${data.current_item || data.progress_text || 'Working...'}</div>
+                </div>
+                <div class="progress-section">
+                    <div class="progress-label">Module</div>
+                    <div class="progress-value">${data.current_module || '—'}</div>
+                </div>
+                <div class="stats-grid">
+                    <div class="stat-box info">
+                        <div class="value">${data.quizzes_attempted || 0}</div>
+                        <div class="label">Attempted</div>
+                    </div>
+                    <div class="stat-box success">
+                        <div class="value">${data.quizzes_passed || 0}</div>
+                        <div class="label">Passed</div>
+                    </div>
+                    <div class="stat-box danger">
+                        <div class="value">${data.quizzes_failed || 0}</div>
+                        <div class="label">Failed</div>
+                    </div>
+                    <div class="stat-box warning">
+                        <div class="value">${data.errors || 0}</div>
+                        <div class="label">Errors</div>
+                    </div>
+                </div>
+            `;
+        }
+
+        // ─── Tasks ────────────────────────────────
+        function renderTasks(tasksList) {
+            const ul = document.getElementById('taskList');
+            if (!tasksList.length) {
+                ul.innerHTML = '<li class="empty-state">No tasks yet</li>';
+                return;
+            }
+            ul.innerHTML = tasksList.map(t => taskHTML(t)).join('');
+        }
+
+        function addTask(task) {
+            const ul = document.getElementById('taskList');
+            if (ul.querySelector('.empty-state')) ul.innerHTML = '';
+            ul.insertAdjacentHTML('afterbegin', taskHTML(task));
+        }
+
+        function taskHTML(t) {
+            const badge = `badge-${t.status || 'pending'}`;
+            return `
+                <li class="task-item">
+                    <div>
+                        <div class="task-info">${t.course_code} — M${(t.modules||[]).join(',')}</div>
+                        <div class="task-id">${t.id} · ${t.mode === 1 ? 'Sequential' : 'Selective'}</div>
+                    </div>
+                    <span class="badge ${badge}">${t.status || 'pending'}</span>
+                </li>
+            `;
+        }
+
+        async function refreshTasks() {
+            try {
+                const res = await fetch('/api/tasks');
+                const data = await res.json();
+                renderTasks(data);
+            } catch (e) {}
+        }
+
+        // ─── Log ──────────────────────────────────
+        function renderLog(entries) {
+            const el = document.getElementById('logContainer');
+            if (!entries.length) {
+                el.innerHTML = '<div class="empty-state">Waiting for activity...</div>';
+                return;
+            }
+            el.innerHTML = entries.map(e =>
+                `<div class="log-entry"><span class="log-time">${e.time}</span> <span class="log-msg">${e.message}</span></div>`
+            ).join('');
+            el.scrollTop = el.scrollHeight;
+        }
+
+        function appendLog(data) {
+            const el = document.getElementById('logContainer');
+            if (el.querySelector('.empty-state')) el.innerHTML = '';
+            const time = new Date().toLocaleTimeString('en-GB', {hour:'2-digit',minute:'2-digit',second:'2-digit'});
+            el.insertAdjacentHTML('beforeend',
+                `<div class="log-entry"><span class="log-time">${time}</span> <span class="log-msg">${data.message || JSON.stringify(data)}</span></div>`
+            );
+            el.scrollTop = el.scrollHeight;
+        }
+
+        // ─── Assessment ───────────────────────────
+        function showAssessmentBanner(taskId) {
+            currentTaskId = taskId;
+            document.getElementById('assessmentBanner').classList.add('show');
+        }
+
+        async function assessmentAction(action) {
+            document.getElementById('assessmentBanner').classList.remove('show');
+            if (!currentTaskId) return;
+            try {
+                await fetch(`/api/task/${currentTaskId}/assessment`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ action }),
+                });
+            } catch (e) {
+                console.error('Assessment action failed:', e);
+            }
+        }
+
+        // ─── API Keys ─────────────────────────────
+        async function loadKeys() {
+            try {
+                const res = await fetch('/api/keys');
+                const keys = await res.json();
+                const body = document.getElementById('keysBody');
+                if (!keys.length) {
+                    body.innerHTML = '<div class="empty-state">No API keys</div>';
+                    return;
+                }
+                body.innerHTML = keys.filter(k => k.active).map(k => `
+                    <div class="key-display">${k.full_key}</div>
+                    <div style="font-size:11px;color:var(--text-muted);margin-bottom:12px;">
+                        Name: ${k.name} · Last used: ${k.last_used || 'never'}
+                    </div>
+                `).join('') + `
+                    <button class="btn btn-primary btn-sm" onclick="generateKey()" style="margin-top:8px;">
+                        + Generate New Key
+                    </button>
+                `;
+            } catch (e) {}
+        }
+
+        async function generateKey() {
+            const name = prompt('Key name:', 'client');
+            if (!name) return;
+            try {
+                const res = await fetch('/api/keys/create', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ name }),
+                });
+                const data = await res.json();
+                alert(`New API Key: ${data.key}\n\nCopy this and give to the client.`);
+                loadKeys();
+            } catch (e) {
+                alert('Failed to create key');
+            }
+        }
+
+        // ─── Init ─────────────────────────────────
+        connectWS();
+        loadKeys();
+        setInterval(() => { if (ws) ws.send('ping'); }, 30000);
+    </script>
+</body>
+</html>

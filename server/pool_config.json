@@ -1,0 +1,47 @@
+{
+    "pools": {
+        "free": {
+            "tier": "free",
+            "time_limit_minutes": 45,
+            "cooldown_hours": 5.0,
+            "max_concurrent": 1,
+            "price_inr": 0,
+            "insurance_price_inr": 20,
+            "enabled": true
+        },
+        "vip": {
+            "tier": "vip",
+            "time_limit_minutes": 60,
+            "cooldown_hours": 0.0,
+            "max_concurrent": 2,
+            "price_inr": 40,
+            "insurance_price_inr": 20,
+            "enabled": true
+        },
+        "private": {
+            "tier": "private",
+            "time_limit_minutes": 120,
+            "cooldown_hours": 0.0,
+            "max_concurrent": -1,
+            "price_inr": 100,
+            "insurance_price_inr": 20,
+            "enabled": true
+        },
+        "ghost": {
+            "tier": "ghost",
+            "time_limit_minutes": 120,
+            "cooldown_hours": 0.0,
+            "max_concurrent": -1,
+            "price_inr": 299,
+            "insurance_price_inr": 20,
+            "enabled": true
+        }
+    },
+    "squad_pack_size": 5,
+    "squad_pack_discount_percent": 25,
+    "surge_enabled": false,
+    "surge_multiplier": 1.5,
+    "surge_start_hour": 21,
+    "surge_end_hour": 24,
+    "allowed_domain": "amityonline.com"
+}

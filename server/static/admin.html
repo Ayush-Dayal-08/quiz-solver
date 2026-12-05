@@ -1,0 +1,603 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Quiz Solver — Admin Panel</title>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+    <style>
+        :root {
+            --bg-primary: #0c0f1a;
+            --bg-secondary: #131829;
+            --bg-card: #1a1f35;
+            --border: #2a3050;
+            --text-primary: #e2e8f0;
+            --text-secondary: #94a3b8;
+            --text-muted: #64748b;
+            --accent: #6366f1;
+            --accent-hover: #4f46e5;
+            --success: #10b981;
+            --warning: #f59e0b;
+            --danger: #ef4444;
+            --info: #06b6d4;
+            --font-main: 'Inter', -apple-system, sans-serif;
+            --font-mono: 'JetBrains Mono', 'Consolas', monospace;
+            --radius: 10px;
+            --radius-sm: 6px;
+        }
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+        body { font-family: var(--font-main); background: var(--bg-primary); color: var(--text-primary); min-height: 100vh; }
+
+        .header {
+            background: var(--bg-secondary);
+            border-bottom: 1px solid var(--border);
+            padding: 14px 28px;
+            display: flex; align-items: center; justify-content: space-between;
+        }
+        .header h1 { font-size: 17px; font-weight: 600; }
+        .header h1 span { color: var(--accent); }
+        
+        .tabs {
+            display: flex; gap: 20px;
+            padding: 0 28px;
+            background: var(--bg-secondary);
+            border-bottom: 1px solid var(--border);
+        }
+        .tab {
+            padding: 12px 4px; color: var(--text-secondary); cursor: pointer;
+            border-bottom: 2px solid transparent; font-size: 14px; font-weight: 500;
+        }
+        .tab:hover { color: var(--text-primary); }
+        .tab.active { color: var(--accent); border-bottom-color: var(--accent); }
+        
+        .tab-content { display: none; }
+        .tab-content.active { display: block; }
+
+        .container { max-width: 1100px; margin: 0 auto; padding: 24px 28px; }
+
+        /* ─── Overview Stats ──────────────── */
+        .overview-grid {
+            display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px; margin-bottom: 24px;
+        }
+        .overview-card { background: var(--bg-card); border: 1px solid var(--border); border-radius: var(--radius); padding: 20px; }
+        .overview-card .label { font-size: 11px; color: var(--text-muted); text-transform: uppercase; letter-spacing: 1px; margin-bottom: 6px; }
+        .overview-card .value { font-size: 28px; font-weight: 700; font-family: var(--font-mono); }
+        .overview-card .sub { font-size: 12px; color: var(--text-muted); margin-top: 4px; }
+        .c-success { color: var(--success); } .c-danger { color: var(--danger); } .c-info { color: var(--info); } .c-warning { color: var(--warning); }
+
+        /* ─── Cards ───────────────────────── */
+        .card { background: var(--bg-card); border: 1px solid var(--border); border-radius: var(--radius); margin-bottom: 20px; overflow: hidden; }
+        .card-header { padding: 14px 18px; border-bottom: 1px solid var(--border); font-size: 12px; font-weight: 600; text-transform: uppercase; letter-spacing: 1px; color: var(--text-secondary); display: flex; justify-content: space-between; align-items: center; }
+        .card-body { padding: 18px; }
+        .two-col { display: grid; grid-template-columns: 1fr 1fr; gap: 20px; }
+        
+        /* ─── Inputs ───────────────────────── */
+        .form-group { margin-bottom: 15px; }
+        .form-group label { display: block; font-size: 12px; color: var(--text-secondary); margin-bottom: 5px; }
+        .form-control { width: 100%; background: var(--bg-primary); border: 1px solid var(--border); color: var(--text-primary); padding: 8px 12px; border-radius: var(--radius-sm); font-size: 13px; }
+        .form-control:focus { border-color: var(--accent); outline: none; }
+        
+        /* ─── Buttons ──────────────────────── */
+        .btn { padding: 6px 12px; border-radius: var(--radius-sm); border: none; font-size: 12px; font-weight: 500; cursor: pointer; transition: all 0.2s; }
+        .btn-primary { background: var(--accent); color: white; }
+        .btn-primary:hover { background: var(--accent-hover); }
+        .btn-danger { background: rgba(239, 68, 68, 0.1); color: var(--danger); border: 1px solid rgba(239, 68, 68, 0.2); }
+        .btn-danger:hover { background: rgba(239, 68, 68, 0.2); }
+        
+        /* ─── Keys & Tables ────────────────────────── */
+        .key-row { display: flex; justify-content: space-between; align-items: center; padding: 12px 18px; border-bottom: 1px solid var(--border); }
+        .key-row:last-child { border-bottom: none; }
+        .key-name { font-weight: 600; font-size: 14px; margin-bottom: 4px; display: flex; align-items: center; gap: 8px; }
+        .key-status { font-size: 10px; padding: 2px 6px; border-radius: 4px; font-weight: 600; text-transform: uppercase; }
+        .key-active { background: rgba(16, 185, 129, 0.1); color: var(--success); }
+        .key-revoked { background: rgba(239, 68, 68, 0.1); color: var(--danger); }
+        .key-value { font-family: var(--font-mono); font-size: 12px; color: var(--info); cursor: pointer; }
+        .key-meta { font-size: 11px; color: var(--text-muted); margin-top: 4px; }
+        
+        table { width: 100%; border-collapse: collapse; font-size: 13px; }
+        th { text-align: left; padding: 12px 18px; background: rgba(0,0,0,0.2); border-bottom: 1px solid var(--border); color: var(--text-muted); font-size: 11px; text-transform: uppercase; font-weight: 600; letter-spacing: 1px; }
+        td { padding: 12px 18px; border-bottom: 1px solid var(--border); }
+        
+        .badge { display: inline-block; padding: 3px 10px; border-radius: 12px; font-size: 10px; font-weight: 600; text-transform: uppercase; }
+        .badge-pending { background: rgba(245,158,11,0.15); color: var(--warning); }
+        .badge-sent { background: rgba(99,102,241,0.15); color: var(--accent); }
+        .badge-running { background: rgba(59,130,246,0.15); color: #3b82f6; }
+        .badge-completed { background: rgba(16,185,129,0.15); color: var(--success); }
+        .badge-failed { background: rgba(239,68,68,0.15); color: var(--danger); }
+        .badge-paused { background: rgba(139,92,246,0.15); color: #8b5cf6; }
+        .badge-cancelled { background: rgba(100,116,139,0.15); color: var(--text-muted); }
+        
+        .log-container { max-height: 300px; overflow-y: auto; font-family: var(--font-mono); font-size: 12px; line-height: 1.8; }
+        .log-entry { padding: 2px 0; border-bottom: 1px solid rgba(42,48,80,0.3); }
+        .log-time { color: var(--text-muted); }
+        .empty-state { text-align: center; padding: 24px; color: var(--text-muted); font-size: 13px; }
+    </style>
+</head>
+<body>
+    <div class="header">
+        <h1>🛡️ Quiz Solver <span>Admin</span></h1>
+    </div>
+    <div class="tabs">
+        <div id="nav-overview" class="tab active" data-tab="overview">Overview</div>
+        <div id="nav-pools" class="tab" data-tab="pools">Pool Settings</div>
+        <div id="nav-keys" class="tab" data-tab="keys">Key Management</div>
+        <div id="nav-analytics" class="tab" data-tab="analytics">Analytics & Pricing</div>
+
+        <div id="nav-transactions" class="tab" data-tab="transactions">Transactions</div>
+        <div id="nav-support" class="tab" data-tab="support">Support Tickets</div>
+
+    </div>
+
+    <div class="container">
+        
+        <!-- OVERVIEW TAB -->
+        <div id="tab-overview" class="tab-content active">
+            <div class="overview-grid">
+                <div class="overview-card">
+                    <div class="label">Client Status</div>
+                    <div class="value c-success" id="ovClientStatus">—</div>
+                    <div class="sub" id="ovClientName"></div>
+                </div>
+                <div class="overview-card">
+                    <div class="label">Total in Queue</div>
+                    <div class="value c-info" id="stat-queue">0</div>
+                    <div class="sub">waiting for slot</div>
+                </div>
+                <div class="overview-card">
+                    <div class="label">Total Tasks</div>
+                    <div class="value c-info" id="ovTotalTasks">0</div>
+                    <div class="sub" id="ovPendingTasks">0 pending</div>
+                </div>
+                <div class="overview-card">
+                    <div class="label">Success Rate</div>
+                    <div class="value c-success" id="ovSuccessRate">—</div>
+                    <div class="sub" id="ovCompleted">0 completed</div>
+                </div>
+                <div class="overview-card">
+                    <div class="label">Active Keys</div>
+                    <div class="value c-warning" id="ovActiveKeys">0</div>
+                    <div class="sub">API keys distributed</div>
+                </div>
+                <div class="overview-card" style="border-color: var(--success);">
+                    <div class="label">Est. Revenue</div>
+                    <div class="value c-success" id="stat-revenue">₹0</div>
+                    <div class="sub">based on paid keys</div>
+                </div>
+            </div>
+
+            <div class="two-col">
+                <div class="card">
+                    <div class="card-header">🏃 Connected Client</div>
+                    <div class="card-body" id="clientInfoBody">
+                        <div class="empty-state">No client connected</div>
+                    </div>
+                </div>
+                <div class="card">
+                    <div class="card-header">📄 System Activity</div>
+                    <div class="card-body log-container" id="logContainer">
+                        <div class="empty-state">Waiting for activity...</div>
+                    </div>
+                </div>
+            </div>
+            
+            <div class="card">
+                <div class="card-header">📋 Recent Tasks</div>
+                <table>
+                    <thead><tr><th>ID</th><th>Course</th><th>Modules</th><th>Mode</th><th>Status</th><th>Actions</th></tr></thead>
+                    <tbody id="tasksTable"></tbody>
+                </table>
+            </div>
+        </div>
+
+        <!-- POOLS TAB -->
+        <div id="tab-pools" class="tab-content">
+            <div class="card">
+                <div class="card-header">⚙️ Global Pool Configuration <button class="btn btn-primary" onclick="saveConfig()">Save Settings</button></div>
+                <div class="card-body" id="poolsContainer">
+                    <!-- Javascript will render the pool forms here -->
+                    <div class="empty-state">Loading config...</div>
+                </div>
+            </div>
+        </div>
+
+        <!-- KEYS TAB -->
+        <div id="tab-keys" class="tab-content">
+            <div class="card">
+                <div class="card-header">🔑 API Key Management <button class="btn btn-primary" onclick="createKey()">+ New Key</button></div>
+                <div id="keysContainer">
+                    <div class="empty-state">Loading keys...</div>
+                </div>
+            </div>
+        </div>
+
+        <!-- ANALYTICS TAB -->
+        <div id="tab-analytics" class="tab-content">
+            <div class="two-col">
+                <div class="card">
+                    <div class="card-header">📈 Trending Courses</div>
+                    <div class="card-body">
+                        <table style="width: 100%;">
+                            <tbody id="trendingCoursesBody"></tbody>
+                        </table>
+                    </div>
+                </div>
+                
+                <div class="card">
+                    <div class="card-header">💰 Surge Pricing Engine</div>
+                    <div class="card-body" id="pricingEngineBody">
+                        <div class="empty-state">Loading pricing config...</div>
+                    </div>
+                </div>
+            </div>
+        </div>
+        </div>
+
+        
+    <!-- TRANSACTIONS TAB -->
+        <div id="tab-transactions" class="tab-content">
+            <div class="card">
+                <h2>Global Transactions</h2>
+                <div style="overflow-x: auto;">
+                    <table style="width:100%; border-collapse: collapse; margin-top: 10px; font-size: 14px;">
+                        <thead>
+                            <tr style="border-bottom: 1px solid var(--border); color: var(--text-secondary); text-align: left;">
+                                <th style="padding: 10px;">Date</th>
+                                <th style="padding: 10px;">User</th>
+                                <th style="padding: 10px;">TXN ID</th>
+                                <th style="padding: 10px;">Tier</th>
+                                <th style="padding: 10px;">Amount</th>
+                            </tr>
+                        </thead>
+                        <tbody id="txn-table-body">
+                            <tr><td colspan="5" style="text-align:center; padding: 20px; color: var(--text-muted);">Loading...</td></tr>
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+        </div>
+
+        <!-- SUPPORT TAB -->
+        <div id="tab-support" class="tab-content">
+            <div class="card">
+                <h2>Support Tickets</h2>
+                <div id="admin-tickets-list" style="margin-top: 15px; display: flex; flex-direction: column; gap: 10px;">
+                    <div style="text-align:center; color: var(--text-muted);">Loading...</div>
+                </div>
+            </div>
+        </div>
+</div>
+    <script>
+    const API_BASE = window.location.origin;
+    let ws = null;
+    let globalConfigCache = null;
+    const creds = btoa("admin:datayal.1");
+    const headers = { 'Authorization': 'Basic ' + creds };
+
+    function adminFetch(url, options = {}) {
+        options.headers = {...(options.headers || {}), ...headers};
+        return fetch(url, options);
+    }
+
+        function switchTab(tabId) {
+        console.log("switchTab called for " + tabId);
+        try {
+            document.querySelectorAll('.tab').forEach(t => t.classList.remove('active'));
+            document.querySelectorAll('.tab-content').forEach(c => c.classList.remove('active'));
+            document.getElementById('nav-' + tabId).classList.add('active');
+            document.getElementById('tab-' + tabId).classList.add('active');
+            if (tabId === 'pools') loadConfig();
+            if (tabId === 'analytics') {
+                loadAnalytics();
+                loadConfig();
+            }
+            if (tabId === 'transactions') {
+                loadTransactions();
+            }
+            if (tabId === 'support') {
+                loadAdminTickets();
+            }
+        } catch(e) {
+            console.error(e);
+            alert("Error switching tab: " + e.message);
+        }
+    }
+
+    // --- WebSocket Logic ---
+    function connectWS() {
+        const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+        ws = new WebSocket(`${proto}//${window.location.host}/ws/dashboard`);
+        ws.onmessage = (e) => {
+            const data = JSON.parse(e.data);
+            if (data.type === 'overview') updateOverview(data.data);
+            if (data.type === 'log') appendLog(data.data);
+            if (['status_update', 'task_created', 'task_completed', 'client_connected', 'client_disconnected'].includes(data.type)) {
+                refreshStatus();
+            }
+        }
+        ws.onclose = () => setTimeout(connectWS, 2000);
+    }
+
+    // --- Overview Logic ---
+    async function refreshStatus() {
+        try {
+            const [statRes, keyRes] = await Promise.all([adminFetch('/api/status'), adminFetch('/api/keys')]);
+            const s = await statRes.json();
+            const keys = await keyRes.json();
+            
+            document.getElementById('ovClientStatus').textContent = s.client_connected ? '● Online' : '○ Offline';
+            document.getElementById('ovClientStatus').className = s.client_connected ? 'value c-success' : 'value c-danger';
+            document.getElementById('ovClientName').textContent = s.client_info?.name || '';
+            document.getElementById('clientInfoBody').innerHTML = s.client_connected 
+                ? `<b>${s.client_info?.name}</b><br/>IP: ${s.client_info?.ip}`
+                : '<div class="empty-state">No client connected</div>';
+
+            document.getElementById('ovTotalTasks').textContent = s.total_tasks;
+            document.getElementById('ovPendingTasks').textContent = s.pending_tasks + ' pending';
+            document.getElementById('ovActiveKeys').textContent = keys.filter(k=>k.active).length;
+            
+            // Re-fetch tasks list
+            const tRes = await adminFetch('/api/tasks');
+            renderTasks(await tRes.json());
+        } catch(e) {}
+    }
+
+    function updateOverview(data) {
+        const completed = data.tasks.filter(t => t.status === 'completed').length;
+        const failed = data.tasks.filter(t => t.status === 'failed').length;
+        const total = completed + failed;
+        document.getElementById('ovSuccessRate').textContent = total > 0 ? Math.round((completed/total)*100)+'%' : '—';
+        document.getElementById('ovCompleted').textContent = completed + ' completed';
+    }
+
+    function renderTasks(list) {
+        const tb = document.getElementById('tasksTable');
+        if (!list.length) { tb.innerHTML = '<tr><td colspan="6" class="empty-state">No tasks</td></tr>'; return; }
+        tb.innerHTML = list.map(t => `
+            <tr>
+                <td>${t.id.slice(-4)}</td>
+                <td>${t.course_code}</td>
+                <td>${(t.modules||[]).join(', ')}</td>
+                <td>${t.mode===1?'Seq':'Sel'}</td>
+                <td><span class="badge badge-${t.status}">${t.status}</span></td>
+                <td>${['pending','sent','running','paused'].includes(t.status) ? `<button class="btn btn-danger btn-sm" onclick="cancelTask('${t.id}')">Cancel</button>` : ''}</td>
+            </tr>
+        `).join('');
+    }
+
+    async function cancelTask(id) {
+        if (confirm('Cancel task?')) { await adminFetch('/api/task/'+id, {method:'DELETE'}); refreshStatus(); }
+    }
+
+    function appendLog(d) {
+        const el = document.getElementById('logContainer');
+        if (el.querySelector('.empty-state')) el.innerHTML = '';
+        el.insertAdjacentHTML('beforeend', `<div class="log-entry"><span class="log-time">${new Date().toLocaleTimeString()}</span> ${d.message||''}</div>`);
+        el.scrollTop = el.scrollHeight;
+    }
+
+    // --- Pools Tab Logic ---
+    async function loadConfig() {
+        const r = await adminFetch('/api/admin/config');
+        globalConfigCache = await r.json();
+        
+        let html = '<div class="two-col">';
+        for (const [poolName, conf] of Object.entries(globalConfigCache.pools)) {
+            html += `
+            <div style="background: rgba(255,255,255,0.02); padding: 15px; border-radius: 8px; border: 1px solid var(--border);">
+                <h4 style="margin-bottom: 10px; color: var(--info); text-transform: capitalize;">${poolName} Pool</h4>
+                <div class="form-group">
+                    <label>Time Limit (minutes)</label>
+                    <input type="number" class="form-control" id="pool_${poolName}_time" value="${conf.time_limit_minutes}">
+                </div>
+                <div class="form-group">
+                    <label>Capacity</label>
+                    <input type="number" class="form-control" id="pool_${poolName}_cap" value="${conf.max_concurrent}">
+                </div>
+                <div class="form-group">
+                    <label>Base Price (₹)</label>
+                    <input type="number" class="form-control" id="pool_${poolName}_price" value="${conf.price_inr}">
+                </div>
+            </div>`;
+        }
+        html += '</div>';
+        document.getElementById('poolsContainer').innerHTML = html;
+        
+        // Also load Pricing engine fields
+        document.getElementById('pricingEngineBody').innerHTML = `
+            <div class="form-group" style="display: flex; align-items: center; gap: 10px; margin-bottom: 15px;">
+                <input type="checkbox" id="cfg_surge_enabled" ${globalConfigCache.surge_enabled ? 'checked' : ''} style="width: 20px; height: 20px;">
+                <label style="margin: 0;">Enable Surge Pricing</label>
+            </div>
+            <div class="form-group">
+                <label>Surge Start Hour (0-23)</label>
+                <input type="number" class="form-control" id="cfg_surge_start" value="${globalConfigCache.surge_start_hour}">
+            </div>
+            <div class="form-group">
+                <label>Surge End Hour (0-23)</label>
+                <input type="number" class="form-control" id="cfg_surge_end" value="${globalConfigCache.surge_end_hour}">
+            </div>
+            <div class="form-group">
+                <label>Surge Multiplier (e.g. 1.5)</label>
+                <input type="number" step="0.1" class="form-control" id="cfg_surge_mult" value="${globalConfigCache.surge_multiplier}">
+            </div>
+            <button class="btn btn-primary" style="width: 100%; margin-top: 10px;" onclick="saveConfig()">Apply Pricing Config</button>
+        `;
+    }
+
+    async function saveConfig() {
+        if (!globalConfigCache) return;
+        
+        for (const poolName of Object.keys(globalConfigCache.pools)) {
+            globalConfigCache.pools[poolName].time_limit_minutes = parseInt(document.getElementById(`pool_${poolName}_time`).value);
+            globalConfigCache.pools[poolName].max_concurrent = parseInt(document.getElementById(`pool_${poolName}_cap`).value);
+            globalConfigCache.pools[poolName].price_inr = parseInt(document.getElementById(`pool_${poolName}_price`).value);
+        }
+        
+        if (document.getElementById('cfg_surge_start')) {
+            globalConfigCache.surge_enabled = document.getElementById('cfg_surge_enabled').checked;
+            globalConfigCache.surge_start_hour = parseInt(document.getElementById('cfg_surge_start').value);
+            globalConfigCache.surge_end_hour = parseInt(document.getElementById('cfg_surge_end').value);
+            globalConfigCache.surge_multiplier = parseFloat(document.getElementById('cfg_surge_mult').value);
+        }
+
+        await adminFetch('/api/admin/config', {
+            method: 'POST', headers: {'Content-Type': 'application/json'},
+            body: JSON.stringify(globalConfigCache)
+        });
+        alert('Global Settings Saved!');
+    }
+
+    // --- Keys Tab Logic ---
+    async function loadKeys() {
+        try {
+            const r = await adminFetch('/api/keys');
+            const keys = await r.json();
+            const el = document.getElementById('keysContainer');
+            if (!keys.length) { el.innerHTML = '<div class="empty-state">No keys</div>'; return; }
+            el.innerHTML = keys.map(k => `
+                <div class="key-row">
+                    <div>
+                        <div class="key-name">${k.name} <span class="key-status ${k.active?'key-active':'key-revoked'}">${k.active?'Active':'Revoked'}</span></div>
+                        <div class="key-value" onclick="navigator.clipboard.writeText('${k.full_key}');alert('Copied!')">${k.full_key}</div>
+                        <div class="key-meta">Tier: ${k.tier || 'N/A'} | Owner: ${k.owner_email || 'None'}</div>
+                    </div>
+                    <button class="btn btn-danger btn-sm" onclick="deleteKey('${k.full_key}')">Revoke</button>
+                </div>
+            `).join('');
+        } catch(e) {}
+    }
+
+    async function createKey() {
+        const name = prompt('Key name:', 'custom-key');
+        if (!name) return;
+        const r = await adminFetch('/api/keys/create', {
+            method: 'POST', headers: {'Content-Type':'application/json'},
+            body: JSON.stringify({name: name, time_limit_minutes: 60})
+        });
+        alert('Created:\\n' + (await r.json()).key);
+        loadKeys();
+    }
+
+    async function deleteKey(k) {
+        if(confirm('Revoke this key?')) { await adminFetch('/api/keys/'+k, {method:'DELETE'}); loadKeys(); }
+    }
+
+    // --- Analytics Tab Logic ---
+    // Extra loading logic
+        async function loadTransactions() {
+            try {
+                const res = await adminFetch('/api/admin/payments');
+                if (res.ok) {
+                    const data = await res.json();
+                    const tbody = document.getElementById('txn-table-body');
+                    if (data.payments.length === 0) {
+                        tbody.innerHTML = '<tr><td colspan="5" style="text-align:center; padding:20px;">No transactions found.</td></tr>';
+                    } else {
+                        tbody.innerHTML = data.payments.sort((a,b) => new Date(b.timestamp) - new Date(a.timestamp)).map(p => `
+                            <tr style="border-bottom: 1px solid var(--border);">
+                                <td style="padding: 10px;">${new Date(p.timestamp).toLocaleString()}</td>
+                                <td style="padding: 10px; color: white;">${p.email}</td>
+                                <td style="padding: 10px; font-family: monospace; font-size: 12px;">${p.payment_id}</td>
+                                <td style="padding: 10px; text-transform: uppercase;">${p.tier}</td>
+                                <td style="padding: 10px; color: var(--success); font-weight: bold;">₹${p.amount}</td>
+                            </tr>
+                        `).join('');
+                    }
+                }
+            } catch(e) {}
+        }
+
+        async function loadAdminTickets() {
+            try {
+                const res = await adminFetch('/api/admin/tickets');
+                if (res.ok) {
+                    const data = await res.json();
+                    const listEl = document.getElementById('admin-tickets-list');
+                    if (data.tickets.length === 0) {
+                        listEl.innerHTML = '<div style="text-align:center; padding:20px;">No tickets found.</div>';
+                    } else {
+                        listEl.innerHTML = data.tickets.sort((a,b) => new Date(b.created_at) - new Date(a.created_at)).map(t => `
+                            <div style="background: var(--bg-secondary); padding: 15px; border-radius: 8px; border: 1px solid ${t.status === 'SOLVED' ? 'var(--success)' : 'var(--accent)'}; margin-bottom: 10px;">
+                                <div style="display: flex; justify-content: space-between; margin-bottom: 10px;">
+                                    <div><span style="font-family:monospace; color:var(--text-muted); margin-right:10px;">${t.ticket_id}</span> <strong>${t.email}</strong></div>
+                                    <span style="background: ${t.status === 'SOLVED' ? 'rgba(16,185,129,0.2)' : 'rgba(99,102,241,0.2)'}; color: ${t.status === 'SOLVED' ? 'var(--success)' : 'var(--accent)'}; padding: 2px 8px; border-radius: 4px; font-size: 12px;">${t.status}</span>
+                                </div>
+                                <div style="background: var(--bg-primary); padding: 10px; border-radius: 4px; margin-bottom: 10px; font-size: 14px;">${t.message}</div>
+                                ${t.status === 'OPEN' ? `
+                                    <div style="display:flex; gap: 10px;">
+                                        <input type="text" id="reply-${t.ticket_id}" placeholder="Type reply here..." style="flex-grow: 1; padding: 8px; background: var(--bg-primary); border: 1px solid var(--border); color: white; border-radius: 4px;">
+                                        <button onclick="solveTicket('${t.ticket_id}')" style="background: var(--accent); color: white; border: none; padding: 8px 15px; border-radius: 4px; cursor: pointer; font-weight: bold;">Mark Solved</button>
+                                    </div>
+                                ` : `
+                                    <div style="font-size: 14px;"><span style="color:var(--success); font-weight:bold;">Reply:</span> ${t.admin_reply}</div>
+                                `}
+                            </div>
+                        `).join('');
+                    }
+                }
+            } catch(e) {}
+        }
+
+        window.solveTicket = async function(id) {
+            const reply = document.getElementById(`reply-${id}`).value.trim();
+            if (!reply) { alert("Please enter a reply"); return; }
+            try {
+                const res = await adminFetch(`/api/admin/tickets/${id}/solve`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ reply: reply })
+                });
+                if (res.ok) {
+                    loadAdminTickets();
+                } else {
+                    alert("Failed to solve ticket");
+                }
+            } catch(e) {}
+        }
+
+    async function loadAnalytics() {
+        try {
+            const r = await adminFetch('/api/admin/analytics');
+            const data = await r.json();
+            
+            document.getElementById('stat-revenue').textContent = '₹' + data.est_revenue_inr;
+            let queueSum = 0;
+            for (const [tier, count] of Object.entries(data.queue_health)) queueSum += count;
+            document.getElementById('stat-queue').textContent = queueSum;
+
+            const tb = document.getElementById('trendingCoursesBody');
+            if (data.trending_courses.length === 0) {
+                tb.innerHTML = '<tr><td class="empty-state" colspan="2">No data yet</td></tr>';
+            } else {
+                tb.innerHTML = data.trending_courses.map(c => `
+                    <tr>
+                        <td style="font-weight: 600; padding: 12px; border-bottom: 1px solid var(--border);">${c.course}</td>
+                        <td style="text-align: right; color: var(--info); padding: 12px; border-bottom: 1px solid var(--border);">${c.count} queries</td>
+                    </tr>
+                `).join('');
+            }
+        } catch(e) {}
+    }
+
+    
+    // Attach tab listeners
+    document.querySelectorAll('.tab').forEach(t => {
+        t.addEventListener('click', function() {
+            const tabId = this.getAttribute('data-tab');
+            if(tabId) switchTab(tabId);
+        });
+    });
+
+    // Check if there are any global errors
+    window.onerror = function(msg, url, lineNo, columnNo, error) {
+        alert("Global JS Error: " + msg);
+        return false;
+    };
+
+    connectWS();
+    refreshStatus();
+    loadKeys();
+    loadAnalytics();
+</script>
+</body>
+</html>

@@ -1,0 +1,89 @@
+# ═══════════════════════════════════════════════════════════════
+#  Quiz Solver — Settings Configuration
+#  Edit these values to tune the automation behavior.
+# ═══════════════════════════════════════════════════════════════
+
+# --- Moodle Quiz Platform ---
+quiz:
+  # Delay (seconds) before clicking an answer — looks more human
+  delay_before_answer: 1.5
+  # Delay after clicking an answer before moving to next
+  delay_after_answer: 1.0
+  # Delay before clicking "Finish attempt"
+  delay_before_finish: 2.0
+  # Minimum grade (percentage) to consider a quiz "passed" — re-attempt if below
+  min_pass_grade: 50
+  # Max re-attempt count per quiz (safety limit)
+  max_reattempts: 3
+
+# --- Gemini Web UI ---
+gemini:
+  url: "https://gemini.google.com/app"
+  # Prompt template sent to Gemini — {question} and {options} are replaced
+  prompt_template: |
+    Answer this multiple-choice question. Reply with ONLY the correct option letter followed by the option text. Do not explain.
+
+    Question: {question}
+
+    Options:
+    {options}
+  # Max seconds to wait for Gemini to generate a response
+  max_wait_seconds: 45
+  # Start a new chat after this many questions (avoid context issues)
+  new_chat_every: 15
+
+# --- CAPTCHA Handling ---
+captcha:
+  # How often (seconds) to check for CAPTCHA on the quiz page
+  detection_interval: 0.5
+  # Play a sound alert when CAPTCHA is detected
+  sound_alert: true
+  # Alert sound frequency (Hz) — Windows beep
+  alert_frequency: 1000
+  # Alert sound duration (ms)
+  alert_duration: 500
+  # Re-alert interval (seconds) if CAPTCHA not yet solved
+  alert_repeat_interval: 10
+
+# --- Browser Settings ---
+browser:
+  # false = see the browser windows (recommended for debugging)
+  # true  = run invisibly in background
+  headless: false
+  # Milliseconds of delay between browser actions (anti-detection)
+  slow_mo: 50
+  # Browser viewport size
+  viewport_width: 1366
+  viewport_height: 768
+  # User agent string (optional — leave empty for default)
+  user_agent: ""
+
+# --- Answer Matching ---
+matching:
+  # Minimum confidence (0.0 - 1.0) to auto-select an answer
+  # Below this threshold, the bot will flag the question for review
+  min_confidence: 0.60
+  # Fuzzy match threshold for rapidfuzz (0-100)
+  fuzzy_threshold: 70
+
+# --- Dashboard & Logging ---
+dashboard:
+  # Enable Rich terminal dashboard
+  enabled: true
+  # Max activity log lines to display
+  max_log_lines: 15
+
+logging:
+  # Log level: DEBUG, INFO, WARNING, ERROR
+  level: "INFO"
+  # Save screenshots on every question (for audit)
+  screenshot_every_question: true
+  # Save screenshots on errors
+  screenshot_on_error: true
+
+# --- Exploration ---
+exploration:
+  # Re-explore sidebar even if site_map.json exists
+  force_re_explore: false
+  # Timeout (seconds) for each page load during exploration
+  page_load_timeout: 15
