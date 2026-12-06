@@ -133,6 +133,10 @@ class OSMoodleController:
     def _load_credentials() -> dict:
         cred_path = PERSISTENT_DIR / "config" / "credentials.yaml"
         if not cred_path.exists():
+            logger.warning(
+                "config/credentials.yaml not found — auto-login is disabled. "
+                "Copy config/credentials.example.yaml to credentials.yaml and fill it in."
+            )
             return {}
         try:
             harden_secret_file(cred_path)

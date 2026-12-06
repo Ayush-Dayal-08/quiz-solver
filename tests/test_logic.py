@@ -306,6 +306,72 @@ class TestDomEngineFixes(unittest.TestCase):
         orch._process_content_item.assert_awaited_once()
         orch._process_assessment_with_permission.assert_not_awaited()
 
+    def test_dom_mode1_sequential_runs_with_site_map(self):
+        cfg = Config()
+        orch = Orchestrator.__new__(Orchestrator)
+        orch._running = True
+        orch.config = cfg
+        orch.activity = MagicMock()
+        orch.dashboard = MagicMock()
+        orch.dashboard.non_interactive = True
+        orch.dashboard.error_count = 0
+        orch.dashboard.update = AsyncMock()
+        orch.browser = MagicMock()
+        page = MagicMock()
+        page.goto = AsyncMock()
+        orch.browser.get_quiz_page = AsyncMock(return_value=page)
+        orch.captcha = MagicMock()
+        orch.captcha.wait_if_paused = AsyncMock()
+        orch._startup = AsyncMock(return_value=True)
+        orch._ensure_quiz_logged_in = AsyncMock()
+        orch._shutdown = AsyncMock()
+        orch._run_start_time = 0.0
+        orch._total_questions_answered = 0
+        orch._total_content_completed = 0
+        orch._total_quizzes_completed = 0
+
+        module_map = {
+            "module_name": "Mod 1",
+            "items": [{"item_type": "topic", "quiz_number": "1.1.1", "text": "T1", "url": "https://x/t1"}],
+        }
+        orch.explorer = MagicMock()
+        orch.explorer.explore = AsyncMock(return_value={"module_1": module_map})
+        orch.content_scraper = MagicMock()
+        orch.memory = MagicMock()
+        orch.memory.get_site_map.return_value = module_map
+        orch._scrape_and_accumulate = AsyncMock(return_value="body")
+        orch._process_content_item = AsyncMock(return_value=True)
+
+        with patch("src.orchestrator.human_delay", AsyncMock()):
+            asyncio.run(orch.run_sequential("CSIT120", [1], include_assessment=False))
+
+        orch.activity.log_exploration.assert_called_once_with(1, 1, 0)
+        orch.activity.log_run_complete.assert_called_once()
+        orch.memory.log_error.assert_not_called()
+        orch._process_content_item.assert_awaited_once()
+
+    def test_l14_results_page_requires_grade_and_excludes_summary(self):
+        sub = SubmissionHandler(Config())
+
+        async def _check(body_text: str) -> bool:
+            p = MagicMock()
+            p.inner_text = AsyncMock(return_value=body_text)
+            return await sub.is_results_page(p)
+
+        self.assertFalse(asyncio.run(_check("Summary of attempt\nYour attempt will be recorded")))
+        self.assertFalse(asyncio.run(_check("Your attempt is in progress")))
+        self.assertTrue(asyncio.run(_check("Your attempt\nFinal grade: 9.00 out of 10.00")))
+        self.assertTrue(asyncio.run(_check("Highest grade: 10.00 / 10.00")))
+        self.assertTrue(asyncio.run(_check("Overall grade for this quiz: 85%")))
+
+    def test_n03_run_os_non_windows_exits_with_system_exit_not_attribute_error(self):
+        import run_os
+
+        with patch.object(sys, "platform", "linux"):
+            with self.assertRaises(SystemExit) as ctx:
+                run_os.main()
+        self.assertIn("Windows-only", str(ctx.exception))
+
 
 if __name__ == "__main__":
     unittest.main()

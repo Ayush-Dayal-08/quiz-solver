@@ -13,12 +13,13 @@ import hmac
 import json
 import logging
 import os
+import re
 import socket
 import sys
 import threading
 import time
 from pathlib import Path
-from typing import Any, Dict, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 import uvicorn
 import yaml
@@ -46,6 +47,87 @@ STATIC_DIR = Path(__file__).resolve().parent / "static"
 SETTINGS_PATH = PROJECT_ROOT / "config" / "settings.yaml"
 
 bridge = DashboardBridge()
+
+
+# ─────────────────────────────────────────────────────────────
+#  Multi-subject & YAML helpers
+# ─────────────────────────────────────────────────────────────
+
+
+def _coerce_module_list(raw) -> List[int]:
+    """Accept [4, 5], '4,5', '4 5', or '4;5' and return a clean int list."""
+    if raw is None:
+        return []
+    if isinstance(raw, str):
+        return [int(m) for m in re.split(r"[\s,;]+", raw.strip()) if m.strip().isdigit()]
+    if isinstance(raw, (list, tuple)):
+        out: List[int] = []
+        for m in raw:
+            try:
+                out.append(int(m))
+            except (TypeError, ValueError):
+                pass
+        return out
+    return []
+
+
+def _parse_subject_spec(payload: Dict[str, Any]) -> Tuple[List[str], Dict[str, List[int]]]:
+    """
+    Build (courses, per-course module map) from a run payload.
+
+    Precedence:
+      1. course_modules dict — {'CSIT120': [4, 5], 'CSE433': '1,2,3,4,5'}
+      2. courses / inline course_code specs — 'CSIT120:4,5;CSE433:1,2,3,4,5'
+      3. single/comma course_code + uniform modules fallback
+    """
+    courses: List[str] = []
+    module_map: Dict[str, List[int]] = {}
+
+    def _add(code: str, mods: List[int]) -> None:
+        code = str(code).strip().upper()
+        if not code:
+            return
+        if code not in courses:
+            courses.append(code)
+        if mods:
+            module_map[code] = mods
+
+    raw_map = payload.get("course_modules") or {}
+    has_explicit_map = bool(raw_map) if isinstance(raw_map, dict) else False
+    if isinstance(raw_map, dict):
+        for code, mods in raw_map.items():
+            _add(code, _coerce_module_list(mods))
+
+    raw_courses = payload.get("courses")
+    if not raw_courses:
+        legacy_course = str(payload.get("course_code", "")).strip()
+        if legacy_course:
+            raw_courses = legacy_course
+    if raw_courses:
+        joined = (
+            " ".join(str(c) for c in raw_courses if c)
+            if isinstance(raw_courses, (list, tuple))
+            else str(raw_courses)
+        )
+        normalized = re.sub(r"\s*,\s*", ",", re.sub(r"\s*:\s*", ":", joined.strip()))
+        tokens = [
+            t.strip(",; ")
+            for t in re.split(r"[;\s]+|,(?=[A-Za-z])", normalized)
+            if t.strip(",; ")
+        ]
+        for tok in tokens:
+            if ":" in tok:
+                code_part, mod_part = tok.split(":", 1)
+                _add(code_part, _coerce_module_list(mod_part))
+            else:
+                _add(tok, [])
+
+    uniform = _coerce_module_list(payload.get("modules"))
+    if uniform and not has_explicit_map:
+        for code in courses:
+            module_map.setdefault(code, list(uniform))
+
+    return courses, module_map
 
 
 # ─────────────────────────────────────────────────────────────
@@ -81,27 +163,38 @@ class RunManager:
         if mode not in (1, 2, 3):
             raise HTTPException(status_code=400, detail="mode must be 1, 2, or 3")
 
-        course = str(payload.get("course_code", "")).strip().upper()
-        modules_raw = payload.get("modules", "1")
-        if isinstance(modules_raw, str):
-            modules = [int(m.strip()) for m in modules_raw.replace(";", ",").split(",") if m.strip().isdigit()]
-        else:
-            modules = [int(m) for m in (modules_raw or [])]
+        courses, module_map = _parse_subject_spec(payload)
 
-        if engine != "demo" and mode != 3 and not course:
+        if engine != "demo" and mode != 3 and not courses:
             raise HTTPException(status_code=400, detail="course_code is required")
-        if mode != 3 and not modules:
-            raise HTTPException(status_code=400, detail="modules must contain at least one number")
+        missing = [c for c in courses if not module_map.get(c)]
+        if mode != 3 and missing:
+            raise HTTPException(
+                status_code=400,
+                detail=f"No modules given for: {', '.join(missing)}. Each subject needs at least one module number.",
+            )
         if mode == 3 and engine == "dom":
             raise HTTPException(status_code=400, detail="Mode 3 (Undone Catch-Up) is supported in OS engine")
 
+        if not courses:
+            courses = ["ALL UNDONE" if mode == 3 else "DEMO"]
+            if mode != 3:
+                module_map[courses[0]] = _coerce_module_list(payload.get("modules")) or [1]
+
+        display = "+".join(courses) if courses else ("ALL UNDONE" if mode == 3 else "DEMO")
         mode_label = {1: "Sequential", 2: "Selective", 3: "Undone 1-by-1"}[mode]
         self._stop_event.clear()
-        self.dashboard.begin_run(course or ("ALL UNDONE" if mode == 3 else "DEMO"), mode_label)
+        self.dashboard.begin_run(display, mode_label)
         self.dashboard.set_mode(mode_label)
+        if len(courses) > 1 and module_map:
+            subjects = ", ".join(
+                f"{c} → modules {','.join(str(m) for m in module_map.get(c, []))}"
+                for c in courses
+            )
+            self.dashboard.log_info(f"Batch plan ({len(courses)} subjects): {subjects}")
         self._thread = threading.Thread(
             target=self._thread_main,
-            args=(engine, course, modules, mode, payload),
+            args=(engine, courses, module_map, mode, payload),
             name="quiz-solver-run",
             daemon=True,
         )
@@ -109,14 +202,16 @@ class RunManager:
         return {
             "status": "started",
             "engine": engine,
-            "course": course or "ALL",
-            "modules": modules,
+            "course": display,
+            "courses": courses,
+            "course_modules": module_map,
+            "modules": module_map.get(courses[0], []) if courses else [],
             "mode": mode,
         }
 
-    def _thread_main(self, engine: str, course: str, modules: list, mode: int, payload: Dict[str, Any]):
+    def _thread_main(self, engine: str, courses: List[str], module_map: Dict[str, List[int]], mode: int, payload: Dict[str, Any]):
         try:
-            asyncio.run(self._run_async(engine, course, modules, mode, payload))
+            asyncio.run(self._run_async(engine, courses, module_map, mode, payload))
             if not self._stop_event.is_set():
                 if self.dashboard.status == "ERROR" or self.dashboard.error_count > 0:
                     self.dashboard.finish_run("failed", "Engine reported an error")
@@ -132,9 +227,10 @@ class RunManager:
             self.dashboard.log_error(f"Run failed: {exc}")
             self.dashboard.finish_run("failed", str(exc))
 
-    async def _run_async(self, engine: str, course: str, modules: list, mode: int, payload: Dict[str, Any]):
+    async def _run_async(self, engine: str, courses: List[str], module_map: Dict[str, List[int]], mode: int, payload: Dict[str, Any]):
         if engine == "demo":
-            await self._run_demo(course, modules, mode)
+            first = courses[0] if courses else "TEST"
+            await self._run_demo(first, module_map.get(first, [1]), mode)
             return
 
         config = Config()
@@ -153,17 +249,18 @@ class RunManager:
             self._os_orchestrator = orch
             try:
                 if mode == 3:
-                    courses = [c.strip().upper() for c in course.split(",") if c.strip()] or None
-                    await orch.run_undone(courses=courses, night_mode=True)
+                    await orch.run_undone(
+                        course_codes=courses or None,
+                        target_modules=module_map or None,
+                        night_mode=True,
+                    )
                 elif mode == 1:
-                    courses = [c.strip().upper() for c in course.split(",") if c.strip()]
                     await orch.run_sequential(
-                        courses, modules, include_assessment,
+                        courses, module_map, include_assessment,
                         include_feedback=include_feedback, night_mode=night_mode,
                     )
                 else:
-                    courses = [c.strip().upper() for c in course.split(",") if c.strip()]
-                    await orch.run_selective(courses, modules, include_assessment=include_assessment)
+                    await orch.run_selective(courses, module_map, include_assessment=include_assessment)
             finally:
                 self._os_orchestrator = None
             return
@@ -175,30 +272,41 @@ class RunManager:
         self.dashboard.set_status("LAUNCHING BROWSERS", "🚀")
         await self.dashboard.update()
 
-        browser = BrowserManager(config)
-        memory = MemoryManager()
-        self.dashboard.set_memory(memory)
-        orch = Orchestrator(config, browser, memory, self.dashboard)
-        self._orchestrator = orch
-        try:
-            if mode == 1:
-                await orch.run_sequential(
-                    course_code=course,
-                    target_modules=modules,
-                    include_assessment=include_assessment,
+        for idx, course in enumerate(courses):
+            if self._stop_event.is_set():
+                break
+            modules = module_map.get(course, [])
+            if not modules:
+                continue
+            if idx > 0:
+                self.dashboard.set_course(course)
+                self.dashboard.log_info(
+                    f"Subject {idx + 1}/{len(courses)}: {course} → modules {','.join(str(m) for m in modules)}"
                 )
-            else:
-                await orch.run_selective(
-                    course_code=course,
-                    target_modules=modules,
-                    include_assessment=include_assessment,
-                )
-        finally:
-            self._orchestrator = None
+            browser = BrowserManager(config)
+            memory = MemoryManager()
+            self.dashboard.set_memory(memory)
+            orch = Orchestrator(config, browser, memory, self.dashboard)
+            self._orchestrator = orch
             try:
-                await browser.close()
-            except Exception:
-                pass
+                if mode == 1:
+                    await orch.run_sequential(
+                        course_code=course,
+                        target_modules=modules,
+                        include_assessment=include_assessment,
+                    )
+                else:
+                    await orch.run_selective(
+                        course_code=course,
+                        target_modules=modules,
+                        include_assessment=include_assessment,
+                    )
+            finally:
+                self._orchestrator = None
+                try:
+                    await browser.close()
+                except Exception:
+                    pass
 
     async def _run_demo(self, course: str, modules: list, mode: int):
         self.dashboard.set_status("DEMO", "🧪")
@@ -306,10 +414,54 @@ def _read_yaml(path: Path) -> dict:
         return yaml.safe_load(fh) or {}
 
 
-def _write_yaml(path: Path, data: dict):
+def _yaml_scalar(value) -> str:
+    """Render a scalar cleanly when updating settings.yaml in-place."""
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    if isinstance(value, float) and value.is_integer():
+        return str(int(value))
+    if isinstance(value, (int, float)):
+        return str(value)
+    text = str(value)
+    if text == "" or text != text.strip() or any(c in text for c in ":#\"'"):
+        return "\"" + text.replace("\\", "\\\\").replace('"', '\\"') + "\""
+    return text
+
+
+def _edit_yaml_lines(path: Path, updates: dict):
+    """Rewrite only changed section.key lines so comments in settings.yaml survive edits."""
+    lines = path.read_text(encoding="utf-8").splitlines() if path.exists() else []
+    by_section: dict = {}
+    for idx, line in enumerate(lines):
+        m = re.match(r"^([A-Za-z_][\w-]*):\s*(?:#.*)?$", line)
+        if m:
+            by_section.setdefault(m.group(1), idx)
+
+    for dotkey, value in updates.items():
+        section, _, key = dotkey.partition(".")
+        if not section or not key:
+            continue
+        rendered = f"  {key}: {_yaml_scalar(value)}"
+        if section in by_section:
+            start = by_section[section]
+            end = len(lines)
+            for j in range(start + 1, len(lines)):
+                if re.match(r"^[A-Za-z_][\w-]*:", lines[j]):
+                    end = j
+                    break
+            for j in range(start + 1, end):
+                if re.match(rf"^\s*{re.escape(key)}\s*:", lines[j]):
+                    lines[j] = rendered
+                    break
+            else:
+                lines.insert(end, rendered)
+        else:
+            lines.append("")
+            lines.append(f"{section}:")
+            lines.append(rendered)
+
     tmp = path.with_suffix(path.suffix + ".tmp")
-    with open(tmp, "w", encoding="utf-8") as fh:
-        yaml.safe_dump(data, fh, allow_unicode=True, sort_keys=False)
+    tmp.write_text("\n".join(lines) + "\n", encoding="utf-8")
     tmp.replace(path)
 
 
@@ -377,6 +529,8 @@ class SettingsUpdate(BaseModel):
 class RunRequest(BaseModel):
     engine: str = "dom"
     course_code: str = ""
+    courses: Any = []
+    course_modules: Dict[str, Any] = {}
     modules: Any = "1"
     mode: int = 1
     include_assessment: bool = False
@@ -512,7 +666,7 @@ def create_app(target_bridge: DashboardBridge) -> FastAPI:
                 raise HTTPException(status_code=400, detail=f"Invalid value for {key}")
             _set_dot(data, key, value)
             changed[key] = value
-        _write_yaml(SETTINGS_PATH, data)
+        _edit_yaml_lines(SETTINGS_PATH, changed)
         return {"status": "ok", "changed": changed}
 
     @local_app.post("/api/run")
@@ -604,30 +758,29 @@ manager = app.state.manager
 # ─────────────────────────────────────────────────────────────
 
 
-def start_embedded_server(target_bridge: DashboardBridge, port: int = 8765):
-    """Bind 127.0.0.1 cleanly and serve FastAPI in a background thread."""
-    sub_app = create_app(target_bridge)
+def _bind_localhost_port(port: int) -> Tuple[socket.socket, int]:
+    """Bind 127.0.0.1 cleanly with port..port+15 fallback when port > 0."""
     ports = [0] if int(port) == 0 else list(range(int(port), int(port) + 16))
-    sock = None
-    actual_port = 0
     last_err: Optional[Exception] = None
     for candidate in ports:
         s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
         try:
             s.bind(("127.0.0.1", candidate))
             s.listen(128)
-            actual_port = s.getsockname()[1]
-            sock = s
-            break
+            return s, s.getsockname()[1]
         except OSError as exc:
             last_err = exc
             try:
                 s.close()
             except Exception:
                 pass
+    raise RuntimeError(f"Could not bind localhost web dashboard: {last_err}")
 
-    if sock is None:
-        raise RuntimeError(f"Could not bind localhost web dashboard: {last_err}")
+
+def start_embedded_server(target_bridge: DashboardBridge, port: int = 8765):
+    """Bind 127.0.0.1 cleanly and serve FastAPI in a background thread."""
+    sub_app = create_app(target_bridge)
+    sock, actual_port = _bind_localhost_port(port)
 
     cfg = uvicorn.Config(
         sub_app,
@@ -672,7 +825,8 @@ def stop_embedded_server(handle) -> None:
 
 
 def main():
-    port = int(os.environ.get("QUIZ_DASHBOARD_PORT", "8765"))
+    requested_port = int(os.environ.get("QUIZ_DASHBOARD_PORT", "8765"))
+    sock, port = _bind_localhost_port(requested_port)
     enable_tunnel = (
         os.environ.get("QUIZ_ENABLE_TUNNEL", "").strip().lower() in ("1", "true", "yes")
         and os.environ.get("QUIZ_NO_TUNNEL", "").strip().lower() not in ("1", "true", "yes")
@@ -692,9 +846,14 @@ def main():
         threading.Thread(target=_bg_tunnel, daemon=True).start()
 
     try:
-        uvicorn.run(app, host="127.0.0.1", port=port, log_level="info")
+        cfg = uvicorn.Config(app, host="127.0.0.1", port=port, log_level="info")
+        uvicorn.Server(cfg).run(sockets=[sock])
     finally:
         bridge.stop_tunnel()
+        try:
+            sock.close()
+        except Exception:
+            pass
 
 
 if __name__ == "__main__":

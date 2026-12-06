@@ -1,6 +1,9 @@
 """
-Unit and screenshot-backed verification tests for the OS-level quiz solver.
-Uses real saved Moodle screenshots without launching browsers or clicking live UI.
+Verification tests for the OS-level quiz solver.
+
+Synthetic-image and mocked-OCR tests (~60+ tests) run unconditionally on Windows
+without external fixtures; `TestVisionAndOcr` (9 tests) is fixture-optional and
+exercises real Windows OCR when local Moodle screenshots exist in `screenshots/`.
 """
 
 import asyncio
@@ -23,10 +26,14 @@ if sys.platform != "win32":
     )
 
 
+def _has_shots(*names: str) -> bool:
+    return all((SHOTS / name).is_file() for name in names)
+
+
 def shot(name: str) -> Path:
     path = SHOTS / name
     if not path.is_file():
-        raise unittest.SkipTest(f"reference screenshot missing: {name}")
+        raise unittest.SkipTest(f"Fixture-optional reference screenshot absent (gitignored): {name}")
     return path
 
 
@@ -57,14 +64,24 @@ from src_os.os_vision import (
 
 
 class TestVisionAndOcr(unittest.TestCase):
-    @classmethod
-    def setUpClass(cls):
-        cls.ocr = WinOcrWorker()
+    """Fixture-optional real-OCR checks against gitignored local screenshots/ captures."""
+
+    ocr = None
 
     @classmethod
     def tearDownClass(cls):
-        cls.ocr.close()
+        if cls.ocr is not None:
+            cls.ocr.close()
+            cls.ocr = None
 
+    def setUp(self):
+        if self.__class__.ocr is None:
+            self.__class__.ocr = WinOcrWorker()
+
+    @unittest.skipUnless(
+        _has_shots("20260814_190044_999114_quiz_page_2_questions.png"),
+        "Fixture-optional: local reference screenshot absent (gitignored)",
+    )
     def test_quiz_page_extracts_both_questions_and_matches_options(self):
         path = shot("20260814_190044_999114_quiz_page_2_questions.png")
         with Image.open(path) as img:
@@ -92,6 +109,14 @@ class TestVisionAndOcr(unittest.TestCase):
             finish_xy = find_blue_button(img, 0, 0, lines, ["Finish attempt", "Finis"])
             self.assertIsNotNone(finish_xy)
 
+    @unittest.skipUnless(
+        _has_shots(
+            "20260814_190115_479510_summary_page.png",
+            "20260814_190123_558256_confirmation_modal.png",
+            "20260814_190127_268614_results_page.png",
+        ),
+        "Fixture-optional: local reference screenshot absent (gitignored)",
+    )
     def test_summary_modal_and_results_screenshots(self):
         # Summary page
         sum_path = shot("20260814_190115_479510_summary_page.png")
@@ -114,6 +139,10 @@ class TestVisionAndOcr(unittest.TestCase):
         self.assertEqual(extract_grade_percentage(page_text), 100.0)
         self.assertEqual(extract_marks(page_text), "10.00/10.00")
 
+    @unittest.skipUnless(
+        _has_shots("20260814_182805_738284_module_1_card_scan.png"),
+        "Fixture-optional: local reference screenshot absent (gitignored)",
+    )
     def test_module_card_scan_and_done_badge(self):
         mod_path = shot("20260814_182805_738284_module_1_card_scan.png")
         with Image.open(mod_path) as img:
@@ -140,6 +169,10 @@ class TestVisionAndOcr(unittest.TestCase):
             )
             self.assertFalse(has_green_done_badge(img, 0, 0, quiz_box, lines))
 
+    @unittest.skipUnless(
+        _has_shots("20261202_210102_653232_os_login_check.png"),
+        "Fixture-optional: local reference screenshot absent (gitignored)",
+    )
     def test_login_page_captcha_detected(self):
         login_cap = shot("20261202_210102_653232_os_login_check.png")
         if login_cap.exists():
@@ -147,6 +180,13 @@ class TestVisionAndOcr(unittest.TestCase):
             self.assertTrue(OSMoodleController._is_login_screen(lines))
             self.assertEqual(detect_captcha_lines(lines), "i'm not a robot")
 
+    @unittest.skipUnless(
+        _has_shots(
+            "20261202_211042_627042_os_login_pre_submit.png",
+            "20261202_210102_653232_os_login_check.png",
+        ),
+        "Fixture-optional: local reference screenshot absent (gitignored)",
+    )
     def test_solved_login_recaptcha_checkmark_and_back_to_back_ocr(self):
         # Exercises back-to-back recognize_image_sync calls (regression for Errno 22 lock)
         # and verifies solved green checkmark on 20261202_211042_627042_os_login_pre_submit.png.
@@ -171,6 +211,10 @@ class TestVisionAndOcr(unittest.TestCase):
                     )
                 )
 
+    @unittest.skipUnless(
+        _has_shots("20261202_214214_714676_os_module_2_lookup.png"),
+        "Fixture-optional: local reference screenshot absent (gitignored)",
+    )
     def test_module_2_never_fuzzy_matches_module_1(self):
         path = shot("20261202_214214_714676_os_module_2_lookup.png")
         if path.exists():
@@ -184,6 +228,13 @@ class TestVisionAndOcr(unittest.TestCase):
             self.assertIsNotNone(mod1)
             self.assertGreater(mod1[1].x, 450)
 
+    @unittest.skipUnless(
+        _has_shots(
+            "20261202_215450_027478_os_module_2_lookup.png",
+            "20261202_215459_957411_os_module_2_not_found.png",
+        ),
+        "Fixture-optional: local reference screenshot absent (gitignored)",
+    )
     def test_inpage_spinner_detected_and_search_bar_excluded(self):
         loading_a = shot("20261202_215450_027478_os_module_2_lookup.png")
         loading_b = shot("20261202_215459_957411_os_module_2_not_found.png")
@@ -200,6 +251,13 @@ class TestVisionAndOcr(unittest.TestCase):
                     find_text(lines, "CS433", min_score=80, y_range=(y_min, img_a.height - 40))
                 )
 
+    @unittest.skipUnless(
+        _has_shots(
+            "20261202_225158_319016_os_module_2_lookup.png",
+            "20261202_224205_595176_os_module_2_lookup.png",
+        ),
+        "Fixture-optional: local reference screenshot absent (gitignored)",
+    )
     def test_session_lock_and_module_sidebar_isolation(self):
         lock_path = shot("20261202_225158_319016_os_module_2_lookup.png")
         if lock_path.exists():
@@ -216,6 +274,14 @@ class TestVisionAndOcr(unittest.TestCase):
                 self.assertTrue(OSMoodleController._is_on_module_page(3, bbox, mlines))
                 self.assertFalse(OSMoodleController._is_on_module_page(2, bbox, mlines))
 
+    @unittest.skipUnless(
+        _has_shots(
+            "20261203_092112_708691_os_quiz_1_1_4_p1_s0.png",
+            "20261203_092149_644430_os_quiz_1_1_4_p1_s0.png",
+            "20261203_091645_898574_os_quiz_1_1_3_p1_s0.png",
+        ),
+        "Fixture-optional: local reference screenshot absent (gitignored)",
+    )
     def test_quiz_114_and_113_extract_all_questions_and_widget_rows(self):
         q114 = shot("20261203_092112_708691_os_quiz_1_1_4_p1_s0.png")
         q114_saved = shot("20261203_092149_644430_os_quiz_1_1_4_p1_s0.png")
@@ -3834,6 +3900,42 @@ class TestV3MergedFixes(unittest.TestCase):
         ]
         chosen_no_assess = orch_n04._prompt_user_selection(1, sel_items, include_assessments=False)
         self.assertEqual([i["item_type"] for i in chosen_no_assess], ["topic"])
+
+    def test_o05_o06_browser_path_search_actionable_error_and_safe_defaults(self):
+        from src.utils import Config
+        from src_os.os_browser import find_system_browser_exe
+
+        # O-05: shutil.which fallback finds browser on PATH when standard dirs lack it
+        with patch("src_os.os_browser.os.path.exists", side_effect=lambda p: str(p) == "/custom/bin/chromium"), \
+             patch("src_os.os_browser.shutil.which", side_effect=lambda name: "/custom/bin/chromium" if name == "chromium" else None), \
+             patch.dict("os.environ", {"QUIZ_BROWSER_PATH": ""}, clear=False):
+            found = find_system_browser_exe(Config())
+        self.assertEqual(found, "/custom/bin/chromium")
+
+        # O-05: Missing executable error mentions both config key and env var
+        with patch("src_os.os_browser.os.path.exists", return_value=False), \
+             patch("src_os.os_browser.shutil.which", return_value=None), \
+             patch.dict("os.environ", {"QUIZ_BROWSER_PATH": ""}, clear=False):
+            with self.assertRaises(FileNotFoundError) as ctx:
+                find_system_browser_exe(Config())
+        self.assertIn("browser.executable_path", str(ctx.exception))
+        self.assertIn("QUIZ_BROWSER_PATH", str(ctx.exception))
+
+        # O-06 / N-07 / O-08: Default config & OCR worker timeouts match safe baseline (30s / 60s, 10s floor)
+        cfg = Config()
+        self.assertGreaterEqual(float(cfg.get("os.chrome_window_wait_seconds", 0)), 30.0)
+        self.assertGreaterEqual(float(cfg.get("os.ocr_read_timeout_seconds", 0)), 60.0)
+        self.assertEqual(WinOcrWorker()._read_timeout, 60.0)
+        self.assertEqual(WinOcrWorker(read_timeout=1.0)._read_timeout, 10.0)
+
+        # O-10: Missing credentials.yaml logs actionable warning before returning {}
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmpdir, \
+             patch("src_os.os_moodle.PERSISTENT_DIR", Path(tmpdir)), \
+             self.assertLogs("quiz_solver", level="WARNING") as cm:
+            creds = OSMoodleController._load_credentials()
+        self.assertEqual(creds, {})
+        self.assertTrue(any("credentials.example.yaml" in line for line in cm.output))
 
 
 if __name__ == "__main__":

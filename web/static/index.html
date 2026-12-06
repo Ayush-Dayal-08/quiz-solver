@@ -72,6 +72,19 @@
     padding:10px 11px;font-size:13px;font-family:var(--mono);outline:none;transition:border .15s,box-shadow .15s;
   }
   input:focus,select:focus{border-color:var(--accent);box-shadow:0 0 0 3px rgba(56,189,248,.12)}
+  textarea{
+    background:#0a1120;border:1px solid var(--border);border-radius:10px;color:var(--text);
+    padding:10px 11px;font-size:13px;font-family:var(--mono);outline:none;transition:border .15s,box-shadow .15s;
+    resize:vertical;min-height:76px;width:100%;
+  }
+  textarea:focus{border-color:var(--accent);box-shadow:0 0 0 3px rgba(56,189,248,.12)}
+  .plan-chips{display:flex;flex-wrap:wrap;gap:6px;margin-top:7px}
+  .chip{
+    font-family:var(--mono);font-size:11.5px;padding:4px 10px;border-radius:999px;
+    border:1px solid rgba(56,189,248,.35);background:rgba(56,189,248,.08);color:var(--text);
+  }
+  .chip b{color:var(--accent);font-weight:800}
+  .chip.err{border-color:rgba(239,68,68,.5);background:rgba(239,68,68,.1);color:#fca5a5}
   .checks{display:flex;gap:14px;flex-wrap:wrap;align-items:center;margin-top:4px}
   .check{display:flex;align-items:center;gap:7px;font-size:12.5px;color:var(--muted);cursor:pointer}
   .check input{width:15px;height:15px;accent-color:var(--accent)}
@@ -197,6 +210,12 @@
               <option value="2">Selective</option>
               <option value="3">Undone Catch-Up (OS)</option>
             </select>
+          </div>
+          <div class="field span-12">
+            <label for="subjectPlan">Multi-subject plan — one per line: CODE: modules</label>
+            <textarea id="subjectPlan" rows="3" placeholder="CSIT120: 4,5&#10;CSE433: 1,2,3,4,5" autocomplete="off" spellcheck="false"></textarea>
+            <div class="plan-chips" id="planChips"></div>
+            <div class="muted" style="font-size:11.5px">Filled plan runs several subjects with <b>different module sets</b> in one batch — overrides Course code &amp; Modules above. Empty = single-subject (or all undone courses in Mode 3).</div>
           </div>
           <div class="field span-12">
             <div class="checks">
@@ -350,6 +369,7 @@ let loadingShotKey = "";
 let shotReqSeq = 0;
 let lastShotObjUrl = "";
 let pollBusy = false;
+let authRejected = false;
 let chartMode = "cum";
 let lastAnalytics = {};
 let engineUserPicked = false;
@@ -416,17 +436,30 @@ function renderChart(a){
 }
 
 function connect(){
+  if (authRejected) return;
   const proto = location.protocol === 'https:' ? 'wss' : 'ws';
   ws = new WebSocket(withToken(`${proto}://${location.host}/ws`));
   ws.onmessage = ev => render(JSON.parse(ev.data));
-  ws.onclose = () => setTimeout(connect, 2000);
+  ws.onclose = ev => {
+    if (authRejected || (ev && ev.code === 1008)) {
+      authRejected = true;
+      toast('Session token expired — open the latest dashboard link');
+      return;
+    }
+    setTimeout(connect, 2000);
+  };
   ws.onerror = () => { try{ws.close();}catch(e){} };
 }
 async function pollStateFallback(){
-  if ((ws && ws.readyState === 1) || pollBusy) return;
+  if (authRejected || (ws && ws.readyState === 1) || pollBusy) return;
   pollBusy = true;
   try{
     const r = await fetch(withToken('/api/state'), {cache:'no-store', headers: apiHeaders()});
+    if (r.status === 403) {
+      authRejected = true;
+      toast('403 Forbidden — open the latest dashboard link with valid token');
+      return;
+    }
     if (r.ok) render(await r.json());
   }catch(e){}
   finally { pollBusy = false; }
@@ -570,17 +603,50 @@ async function refreshShot(manual = false, nextKey = '', label = ''){
   }
 }
 
+function parseSubjectPlan(){
+  const out = { courses: [], course_modules: {}, errors: [] };
+  const el = document.getElementById('subjectPlan');
+  const text = el ? el.value : '';
+  text.split(/\r?\n/).map(s => s.trim()).filter(Boolean).forEach((line, i) => {
+    const m = line.match(/^([A-Za-z][A-Za-z0-9_-]*)\s*[:=]\s*(.+)$/);
+    if (!m){ out.errors.push(`line ${i+1}: use "CODE: modules" — e.g. CSIT120: 4,5`); return; }
+    const code = m[1].toUpperCase();
+    const mods = m[2].split(/[\s,;]+/).filter(s => /^\d+$/.test(s)).map(Number);
+    if (!mods.length){ out.errors.push(`line ${i+1}: no module numbers for ${code}`); return; }
+    if (!out.courses.includes(code)) out.courses.push(code);
+    out.course_modules[code] = mods;
+  });
+  return out;
+}
+function renderPlan(){
+  const plan = parseSubjectPlan();
+  const chips = document.getElementById('planChips');
+  if (!chips) return;
+  if (!plan.courses.length && !plan.errors.length){ chips.innerHTML = ''; return; }
+  chips.innerHTML =
+    plan.courses.map(c => `<span class="chip"><b>${esc(c)}</b> → modules ${esc(plan.course_modules[c].join(','))}</span>`).join('') +
+    plan.errors.map(e => `<span class="chip err">${esc(e)}</span>`).join('');
+}
+document.getElementById('subjectPlan').addEventListener('input', renderPlan);
+
 async function startRun(){
+  const plan = parseSubjectPlan();
+  if (plan.errors.length){ toast('Fix the subject plan — ' + plan.errors[0]); return; }
   const modeVal = parseInt(document.getElementById('mode').value, 10);
   const payload = {
     engine: document.getElementById('engine').value,
-    course_code: document.getElementById('course').value.trim(),
-    modules: document.getElementById('modules').value.trim(),
     mode: modeVal,
     include_assessment: document.getElementById('assessment').checked,
     include_feedback: document.getElementById('feedback').checked,
     night_mode: document.getElementById('nightMode').checked || modeVal === 3,
   };
+  if (plan.courses.length){
+    payload.courses = plan.courses;
+    payload.course_modules = plan.course_modules;
+  } else {
+    payload.course_code = document.getElementById('course').value.trim();
+    payload.modules = document.getElementById('modules').value.trim();
+  }
   const btn = document.getElementById('btnStart');
   btn.disabled = true; btn.textContent = 'Starting…';
   try{
@@ -589,7 +655,7 @@ async function startRun(){
     });
     const data = await r.json();
     if (!r.ok) throw new Error(data.detail || 'Start failed');
-    toast('Run started: ' + data.engine.toUpperCase() + ' · ' + (data.course || 'ALL'));
+    toast('Run started: ' + data.engine.toUpperCase() + ' · ' + (data.courses && data.courses.length ? data.courses.join(' + ') : (data.course || 'ALL')));
   }catch(e){ toast('Could not start: ' + e.message); }
   finally{ btn.disabled = false; btn.textContent = '▶ Start run'; }
 }

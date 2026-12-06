@@ -22,6 +22,7 @@ from typing import Any, Dict, List, Optional, Tuple
 from src.dashboard import Dashboard
 from src.utils import LOGS_DIR, MEMORY_DIR, SCREENSHOTS_DIR
 from web.tunnel import (
+    get_configured_access_token,
     launch_quick_tunnel,
     send_telegram_start_alert,
     terminate_tunnel,
@@ -50,7 +51,7 @@ class DashboardBridge(Dashboard):
         self.web_port: Optional[int] = None
         self.web_url: Optional[str] = None
         self.tunnel_url: Optional[str] = None
-        self._access_token: str = secrets.token_urlsafe(16)
+        self._access_token: str = get_configured_access_token() or secrets.token_urlsafe(16)
         self._server_handle = None
         self._tunnel_proc = None
         self._tunnel_thread: Optional[threading.Thread] = None
@@ -659,6 +660,7 @@ class DashboardBridge(Dashboard):
             return self.tunnel_url
         if not self.web_port:
             self.start_web()
+        self._tg_watch_stop = threading.Event()
         proc, reader_thread, url = launch_quick_tunnel(
             self.web_port, self._access_token, timeout=timeout
         )

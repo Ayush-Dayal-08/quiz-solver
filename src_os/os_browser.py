@@ -12,6 +12,7 @@ import inspect
 import logging
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import time
 from typing import Any, Callable, List, Optional, Tuple
@@ -49,7 +50,7 @@ logger = logging.getLogger("quiz_solver")
 
 
 def find_system_browser_exe(config: Optional[Config] = None) -> str:
-    """Locate Chrome/Edge via settings, QUIZ_BROWSER_PATH env var, or standard Windows paths."""
+    """Locate Chrome/Edge via settings, QUIZ_BROWSER_PATH env var, standard paths, or PATH."""
     configured = str(config.get("browser.executable_path", "") or "").strip() if config else ""
     if configured and os.path.exists(configured):
         return configured
@@ -66,7 +67,14 @@ def find_system_browser_exe(config: Optional[Config] = None) -> str:
     for path in candidates:
         if path and os.path.exists(path):
             return path
-    raise FileNotFoundError("Chrome or Edge executable not found.")
+    for cmd in ("chrome", "google-chrome", "msedge", "microsoft-edge", "chromium"):
+        hit = shutil.which(cmd)
+        if hit and os.path.exists(hit):
+            return hit
+    raise FileNotFoundError(
+        "Chrome or Edge executable not found. Set 'browser.executable_path' in "
+        "config/settings.yaml or set the QUIZ_BROWSER_PATH environment variable."
+    )
 
 
 def _visible_chrome_hwnds() -> set:
@@ -95,7 +103,7 @@ class OSBrowserManager:
     def __init__(self, config: Config, dashboard=None):
         self.config = config
         self.dashboard = dashboard
-        ocr_timeout = float(config.get("os.ocr_read_timeout_seconds", 25.0) or 25.0)
+        ocr_timeout = float(config.get("os.ocr_read_timeout_seconds", 60.0) or 60.0)
         self.ocr = WinOcrWorker(read_timeout=ocr_timeout)
 
         self._quiz_profile = str(PROFILES_DIR / "quiz-profile")
@@ -169,7 +177,7 @@ class OSBrowserManager:
 
         # Wait for the newly created Quiz Chrome window handle
         self.quiz_hwnd = None
-        wait_sec = max(1.0, float(self.config.get("os.chrome_window_wait_seconds", 20.0) or 20.0))
+        wait_sec = max(5.0, float(self.config.get("os.chrome_window_wait_seconds", 30.0) or 30.0))
         deadline = time.time() + wait_sec
         while time.time() < deadline:
             new_hwnds = _visible_chrome_hwnds() - before_hwnds

@@ -451,7 +451,10 @@ class SubmissionHandler:
         """Detect if the current page is the quiz Results page."""
         try:
             page_text = (await page.inner_text("body")).lower()
-            if "your attempt" in page_text or "highest grade" in page_text or "final grade" in page_text:
+            if "highest grade" in page_text or "overall grade" in page_text:
+                return True
+            if ("your attempt" in page_text and "grade" in page_text
+                    and "summary of attempt" not in page_text):
                 return True
         except Exception:
             pass

@@ -22,7 +22,6 @@ sys.path.insert(0, str(Path(__file__).parent.resolve()))
 
 from src.dashboard import Dashboard
 from src.utils import Config, PROFILES_DIR, apply_night_config_overrides, setup_logger
-from src_os.os_orchestrator import OSOrchestrator
 from web.bridge import DashboardBridge
 
 console = Console()
@@ -227,6 +226,13 @@ def get_interactive_inputs(args) -> dict:
 
 
 async def main_async(inputs: dict):
+    if sys.platform != "win32":
+        raise SystemExit(
+            "OS-level mode is Windows-only: it uses Win32 SendInput, Windows OCR, "
+            "and vanilla Chrome window handles. Use DOM mode (run.py) on this platform."
+        )
+    from src_os.os_orchestrator import OSOrchestrator
+
     setup_logger("quiz_solver", level="DEBUG" if inputs["debug"] else "INFO")
     config = Config()
     if inputs.get("night_mode"):

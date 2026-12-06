@@ -18,6 +18,7 @@ from src.utils import MEMORY_DIR, PERSISTENT_DIR, harden_secret_file
 logger = logging.getLogger("quiz_solver")
 
 CLOUDFLARE_URL_RE = re.compile(r"https://[a-z0-9-]+\.trycloudflare\.com", re.I)
+NAMED_TUNNEL_READY_RE = re.compile(r"(registered tunnel connection|connection registered)", re.I)
 
 
 def _find_cloudflared_exe() -> Optional[str]:
@@ -55,6 +56,36 @@ def _load_telegram_config() -> Tuple[str, Optional[str]]:
         except Exception as e:
             logger.debug(f"Could not read telegram credentials: {e}")
     return token, chat_id
+
+
+def _load_tunnel_config() -> Tuple[str, str, str, int]:
+    """Read permanent Cloudflare tunnel settings from env or config/credentials.yaml."""
+    cf_token = os.environ.get("QUIZ_CLOUDFLARE_TUNNEL_TOKEN", "").strip()
+    public_url = os.environ.get("QUIZ_CLOUDFLARE_PUBLIC_URL", "").strip()
+    access_token = os.environ.get("QUIZ_DASHBOARD_TOKEN", "").strip()
+    target_port = 8765
+    cred_path = PERSISTENT_DIR / "config" / "credentials.yaml"
+    if cred_path.is_file():
+        try:
+            harden_secret_file(cred_path)
+            with open(cred_path, "r", encoding="utf-8") as f:
+                tun = (yaml.safe_load(f) or {}).get("tunnel") or {}
+            cf_token = cf_token or str(tun.get("cloudflare_token") or "").strip()
+            public_url = public_url or str(tun.get("public_url") or "").strip()
+            access_token = access_token or str(tun.get("access_token") or tun.get("token") or "").strip()
+            if tun.get("target_port") is not None:
+                target_port = int(tun.get("target_port"))
+        except Exception as e:
+            logger.debug(f"Could not read tunnel config: {e}")
+    if public_url and not public_url.startswith(("http://", "https://")):
+        public_url = f"https://{public_url}"
+    return cf_token, public_url.rstrip("/"), access_token, target_port
+
+
+def get_configured_access_token() -> Optional[str]:
+    """Return a persistent configured dashboard access token when set."""
+    _, _, access_token, _ = _load_tunnel_config()
+    return access_token or None
 
 
 def _discover_telegram_chat_id(bot_token: str) -> Optional[str]:
@@ -126,22 +157,13 @@ def _send_telegram_message(bot_token: str, chat_id: str, text: str) -> bool:
         return False
 
 
-def launch_quick_tunnel(
-    web_port: int, access_token: str, timeout: float = 20.0
+def _start_cloudflared_and_wait(
+    cmd: list,
+    ready_re: re.Pattern,
+    timeout: float,
+    env: Optional[dict] = None,
 ) -> Tuple[Optional[subprocess.Popen], Optional[threading.Thread], Optional[str]]:
-    """Launch `cloudflared tunnel` against 127.0.0.1:<web_port> and parse the temporary URL."""
-    exe = _find_cloudflared_exe()
-    if not exe:
-        logger.warning("cloudflared.exe not found — skipping Cloudflare remote link")
-        return None, None, None
-
-    cmd = [
-        exe,
-        "tunnel",
-        "--url",
-        f"http://127.0.0.1:{web_port}",
-        "--no-autoupdate",
-    ]
+    """Launch cloudflared and wait until stdout matches ready_re."""
     try:
         proc = subprocess.Popen(
             cmd,
@@ -150,13 +172,14 @@ def launch_quick_tunnel(
             text=True,
             encoding="utf-8",
             errors="replace",
+            env=env,
             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
         )
     except Exception as e:
         logger.warning(f"Could not launch cloudflared tunnel: {e}")
         return None, None, None
 
-    found_url: Dict[str, Optional[str]] = {"base": None}
+    matched_url: Dict[str, Optional[str]] = {"hit": None}
     found_ev = threading.Event()
 
     def _drain_reader():
@@ -166,10 +189,10 @@ def launch_quick_tunnel(
             return
         try:
             for raw_line in iter(stream.readline, ""):
-                if not found_url["base"]:
-                    m = CLOUDFLARE_URL_RE.search(raw_line)
+                if not matched_url["hit"]:
+                    m = ready_re.search(raw_line)
                     if m:
-                        found_url["base"] = m.group(0).rstrip("/")
+                        matched_url["hit"] = m.group(0).rstrip("/")
                         found_ev.set()
         except Exception:
             pass
@@ -179,8 +202,43 @@ def launch_quick_tunnel(
     reader_thread = threading.Thread(target=_drain_reader, daemon=True)
     reader_thread.start()
     found_ev.wait(timeout=timeout)
+    return proc, reader_thread, matched_url["hit"]
 
-    base = found_url["base"]
+
+def launch_quick_tunnel(
+    web_port: int, access_token: str, timeout: float = 20.0
+) -> Tuple[Optional[subprocess.Popen], Optional[threading.Thread], Optional[str]]:
+    """Launch configured permanent Cloudflare Named Tunnel (matching port) or temporary Quick Tunnel."""
+    exe = _find_cloudflared_exe()
+    if not exe:
+        logger.warning("cloudflared.exe not found — skipping Cloudflare remote link")
+        return None, None, None
+
+    cf_token, public_url, _, target_port = _load_tunnel_config()
+    if cf_token and public_url:
+        if int(web_port) == int(target_port):
+            env = os.environ.copy()
+            env["TUNNEL_TOKEN"] = cf_token
+            proc, reader_thread, hit = _start_cloudflared_and_wait(
+                [exe, "tunnel", "--no-autoupdate", "run"],
+                NAMED_TUNNEL_READY_RE,
+                timeout=timeout,
+                env=env,
+            )
+            if proc is not None and hit:
+                return proc, reader_thread, f"{public_url}/?token={access_token}"
+            logger.warning("Permanent Cloudflare tunnel did not register in time — falling back to Quick Tunnel")
+            terminate_tunnel(proc)
+        else:
+            logger.info(
+                f"Permanent Cloudflare tunnel targets port {target_port} while dashboard bound port {web_port} — using temporary Quick Tunnel"
+            )
+
+    proc, reader_thread, base = _start_cloudflared_and_wait(
+        [exe, "tunnel", "--url", f"http://127.0.0.1:{web_port}", "--no-autoupdate"],
+        CLOUDFLARE_URL_RE,
+        timeout=timeout,
+    )
     if not base:
         logger.warning("Cloudflare quick tunnel did not emit URL before timeout")
         terminate_tunnel(proc)
@@ -229,10 +287,15 @@ def send_telegram_start_alert(
             "Telegram chat_id not found yet — send /start to your Telegram bot to receive the link automatically"
         )
 
+    watcher_stop = threading.Event()
+    if stop_event is not None and stop_event.is_set():
+        return False, None
+
     def _watch_for_start():
         deadline = time.monotonic() + 900.0
-        while not stop_event.is_set() and time.monotonic() < deadline:
-            if stop_event.wait(5.0):
+        wait_ev = stop_event if stop_event is not None else watcher_stop
+        while not watcher_stop.is_set() and not wait_ev.is_set() and time.monotonic() < deadline:
+            if wait_ev.wait(5.0) or watcher_stop.is_set():
                 return
             cid = _discover_telegram_chat_id(bot_token)
             if cid:
@@ -240,7 +303,6 @@ def send_telegram_start_alert(
                     on_success("📱 Telegram linked & remote dashboard link sent!")
                 return
 
-    stop_event.clear()
     watch_thread = threading.Thread(target=_watch_for_start, daemon=True)
     watch_thread.start()
     return False, watch_thread

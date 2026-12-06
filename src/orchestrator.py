@@ -303,7 +303,7 @@ class Orchestrator:
             quiz_page = await self.browser.get_quiz_page()
             await self._ensure_quiz_logged_in(quiz_page)
 
-            await self.explorer.explore(
+            site_map = await self.explorer.explore(
                 quiz_page,
                 target_modules=target_modules,
             )

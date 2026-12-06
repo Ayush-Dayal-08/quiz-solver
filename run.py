@@ -67,14 +67,14 @@ def get_interactive_inputs(args) -> dict:
             "[bold yellow]⚠ Account sessions not found![/]\n\n"
             + ("  ❌ Quiz account — not logged in\n" if not quiz_ready else "  ✅ Quiz account — session found\n")
             + ("  ❌ Gemini account — not logged in\n" if not gemini_ready else "  ✅ Gemini account — session found\n")
-            + "\nRun [bold cyan]python setup.py[/] first to log in.",
+            + "\nRun [bold cyan]python setup_login.py[/] first to log in.",
             box=box.ROUNDED,
             border_style="yellow",
         ))
 
         if Confirm.ask("Would you like to run setup now?", default=True):
             import subprocess
-            subprocess.run([sys.executable, "setup.py"], cwd=str(Path(__file__).parent))
+            subprocess.run([sys.executable, "setup_login.py"], cwd=str(Path(__file__).parent))
             quiz_ready, gemini_ready = check_profiles_exist()
             if not quiz_ready or not gemini_ready:
                 console.print("[red]Setup incomplete. Exiting.[/]")

@@ -403,7 +403,7 @@ class AutoLogin:
         if not email or not password:
             logger.warning(
                 "Gemini credentials empty — cannot auto-login. "
-                "Please run 'python setup.py' to manually log in."
+                "Please run 'python setup_login.py' to manually log in."
             )
             return False
 
@@ -509,7 +509,7 @@ class AutoLogin:
             if "2-step" in page_text or "verify" in page_text or "confirm" in page_text:
                 logger.warning(
                     "⚠️ Google 2FA detected! Please complete verification manually. "
-                    "Run 'python setup.py' to log in with 2FA."
+                    "Run 'python setup_login.py' to log in with 2FA."
                 )
                 return False
 

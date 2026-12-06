@@ -130,11 +130,11 @@ class OcrLine:
 class WinOcrWorker:
     """Persistent PowerShell WinRT OCR worker for low-latency screen text coordinates."""
 
-    def __init__(self, read_timeout: float = 25.0):
+    def __init__(self, read_timeout: float = 60.0):
         self._proc: Optional[subprocess.Popen] = None
         self._lock = threading.Lock()
         self._tmp_img = SCREENSHOTS_DIR / "_os_ocr_tmp.png"
-        self._read_timeout = max(0.05, float(read_timeout or 25.0))
+        self._read_timeout = max(10.0, float(read_timeout or 60.0))
 
     def _ensure_started(self):
         if self._proc is not None and self._proc.poll() is None:
